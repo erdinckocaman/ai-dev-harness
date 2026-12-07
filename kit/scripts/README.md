@@ -42,14 +42,14 @@ The `new-project` skill writes it from the source repository when it creates the
 
 | Key | Value | Read by |
 |---|---|---|
-| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh` and `check.sh` call the operation of the Stack |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh` and `set-version.sh` call the operation of the Stack |
 | `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
 | `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | `run-local.sh` messages |
 | `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: port check and `--stop` |
 | `CONTAINER_MODULE` | The `*-container` module directory; `.` for a single-module service | `run-local.sh`: the module it launches |
 | `MAIN_CLASS` | Simple name of the `@SpringBootApplication` class | `run-local.sh --stop`: tells the service's JVM from another port holder |
-| `HELM_CHART` | The directory under `k8s/helm/` | No script. It records the chart whose `appVersion` `set-version.sh` rewrites |
-| `ROOT_ARTIFACT_ID` | `artifactId` of the root `pom.xml` | `set-version.sh`: finds the root version |
+| `HELM_CHART` | The directory under `k8s/helm/` | No script. It records the chart whose `appVersion` the version operation of the Stack rewrites (`set-version.sh`) |
+| `ROOT_ARTIFACT_ID` | `artifactId` of the root `pom.xml` | `set-version.sh` (the version operation of the Stack): finds the root version |
 | `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD`; the check of a Stack lists the changed files since it |
 | `FILE_HEADER` | Optional. A file with the lines that every Java source must start with; a relative path is relative to the project folder | `check.sh`: the file header check of the Stack check. Without the key, the check is off |
 
@@ -176,17 +176,12 @@ The tests: `scripts/test-dispatch.sh` runs `test.sh` against stub Stacks in a te
 
 ---
 
-## `set-version.sh` — bump / set the Maven version
+## `set-version.sh` — read, set or bump the version
 
-A multi-module Maven reactor duplicates its version in **every** `pom.xml`: the root
-`<version>` plus each child module's `<parent><version>`, and once more as `appVersion` in the
-Helm chart (`k8s/helm/<chart>/Chart.yaml`). Editing them by hand is error-prone: a CI that reads
-`project.version` to name the built jar breaks on a single stale pom, and a stale `appVersion`
-mislabels the deployed release.
-
-`set-version.sh` rewrites all of them consistently in one command. The root version is the
-first `<version>` after the root pom's `<artifactId>` named by `ROOT_ARTIFACT_ID`
-(`lib/pom.sh`; the fit check of `new-project` reads it the same way).
+The neutral entry point of the operation `version` (`../../stacks/CONTRACT.md`, "`version`").
+It keeps the three forms, the strict `MAJOR.MINOR.PATCH` rule and the bump arithmetic. The
+version script of the service's Stack (`STACK` in `service.env`) reads the current version,
+and sets an exact version in each file that holds it. It names no build tool.
 
 ```bash
 scripts/set-version.sh --project orders-service                 # print the current version + usage
@@ -196,20 +191,32 @@ scripts/set-version.sh --project orders-service bump minor      # 1.2.5 -> 1.3.0
 scripts/set-version.sh --project orders-service bump major      # 1.2.5 -> 2.0.0
 ```
 
-- **Strict `MAJOR.MINOR.PATCH`.** Both the current version and any explicit target must be
-  plain numeric `X.Y.Z`; qualifiers/SNAPSHOT are rejected, which keeps bump arithmetic
-  unambiguous.
-- **Edits poms and `Chart.yaml` only.** No git, no maven, no commit/tag/build — committing
-  the change is yours to do.
-- **`appVersion` is forced, not substituted.** Every `Chart.yaml`'s `appVersion` is set to
-  the target regardless of what it held before, so a chart that drifted out of sync with the
-  poms is corrected even when the pom version is already the target. The chart's own
-  `version:` field is the *chart revision*, a separate number, and is never touched.
-- **Self-verifying.** After editing it fails loudly if any stale version reference remains,
-  the root pom doesn't report the target, or a chart's `appVersion` isn't the target. A true
-  no-op (everything already at the target) exits cleanly.
-- **Module-list agnostic.** Poms and charts are discovered with `find` (excluding
-  `target/`), so adding or removing a module needs no change here.
+| Flag | Default | Description |
+|---|---|---|
+| `--project <name>` | the project of the working directory | The service project |
+| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+
+- **Strict `MAJOR.MINOR.PATCH`.** The current version and an exact target must be plain
+  numeric `X.Y.Z`. A qualifier such as `-SNAPSHOT` is refused, so the bump arithmetic has one
+  answer. A target that is not strict is a usage error (exit `2`); a current version that is
+  not strict is could not run (exit `3`).
+- **Edits files only.** No git, no build, no commit, no tag: the commit is yours to do.
+- **Each file, and a second read.** The Stack sets the version in each file that holds it and
+  checks its own edit. Then `set-version.sh` reads the version again, and fails when the read
+  does not give the target. The set form calls the Stack also when the target is the current
+  version, so a file that drifted is corrected.
+
+The output of a set names the current version, the target and the changed files, and ends with
+the result line `version: passed`. When each file already holds the target, the Stack says
+so. Exit status: `0` done, `1` the set failed, `2` usage error, `3` could not run.
+
+The files that hold the version belong to the Stack: the header of
+`stacks/<stack>/scripts/version.sh` names them, for example each `pom.xml` and the Helm
+`appVersion` of a Maven service.
+
+The tests: `scripts/test-dispatch.sh` tests the forms and the bump arithmetic against a stub
+Stack; `../../stacks/test-conformance.sh` reads, sets and bumps the version of the sample
+repository of each Stack.
 
 ---
 

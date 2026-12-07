@@ -253,6 +253,59 @@ run_operations() {
   expect "$stack: check.sh exits 0 for the sample repository" 0
   expect_last "$stack: check.sh ends with its result line" "check: passed"
   check_violation "$stack"
+
+  # version, last: it edits the copy
+  version_operation "$stack"
+}
+
+# read_version <stack> — runs set-version.sh with no argument; sets read_now to the version of
+# its line "current version: <X.Y.Z>", or to nothing when the read does not exit 0.
+read_version() {
+  entry set-version.sh "$1"
+  read_now=""
+  [ "$got" -ne 0 ] \
+    || read_now="$(printf '%s\n' "$out" | sed -n 's/^current version: \([0123456789]*\.[0123456789]*\.[0123456789]*\)$/\1/p' | head -n 1)"
+}
+
+# version_operation <stack> — version reads, sets and bumps the version of the sample, and a
+# second read gives the new value each time.
+version_operation() {
+  local stack="$1" current major target
+  read_version "$stack"
+  current="$read_now"
+  if [ -z "$current" ]; then
+    not_ok "$stack: set-version.sh reads the version of the sample" \
+      "want a line 'current version: <MAJOR.MINOR.PATCH>'; got exit $got
+$out"
+    return
+  fi
+  ok "$stack: set-version.sh reads the version of the sample"
+
+  major="${current%%.*}"
+  target="$((major + 1)).2.3"
+  entry set-version.sh "$stack" "$target"
+  expect "$stack: set-version.sh $target exits 0" 0
+  expect_last "$stack: set-version.sh $target ends with its result line" "version: passed"
+  expect_read "$stack: a second read gives the set version" "$stack" "$target"
+
+  entry set-version.sh "$stack" bump
+  expect "$stack: set-version.sh bump exits 0" 0
+  expect_read "$stack: a read after bump gives the next patch version" "$stack" "$((major + 1)).2.4"
+
+  entry set-version.sh "$stack" bump minor
+  expect "$stack: set-version.sh bump minor exits 0" 0
+  expect_read "$stack: a read after bump minor gives the next minor version" "$stack" "$((major + 1)).3.0"
+}
+
+# expect_read <case> <stack> <version> — a read through set-version.sh gives the version.
+expect_read() {
+  read_version "$2"
+  if [ "$read_now" = "$3" ]; then
+    ok "$1"
+  else
+    not_ok "$1" "want $3; got '$read_now' (exit $got)
+$out"
+  fi
 }
 
 # check_violation <stack> — check reports the seeded violation of the sample: a second copy of

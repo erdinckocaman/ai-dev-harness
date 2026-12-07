@@ -1,5 +1,6 @@
-# pom.sh — sourced by set-version.sh and new-project.sh: read the root version of a
-# Maven reactor, so both read it the same way.
+# pom.sh — sourced by the version script of this Stack and by new-project.sh: read the root
+# version of a Maven reactor, so both read it the same way. The use of new-project.sh is the
+# last one outside this Stack; ticket 07 of the Stack contract moves it into detect.
 
 # pom_root_version <pom.xml> <root artifactId>: prints the root pom's own version: the first
 # <version> after the line that holds <artifactId><root artifactId></artifactId> (the Spring

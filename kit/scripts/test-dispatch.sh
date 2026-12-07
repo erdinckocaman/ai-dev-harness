@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for the dispatch of the Stack contract at its outer seam: a neutral entry point
-# (kit/scripts/build.sh, kit/scripts/test.sh, kit/scripts/check.sh) in, its exit status and
-# output out.
+# (kit/scripts/build.sh, kit/scripts/test.sh, kit/scripts/check.sh, kit/scripts/set-version.sh)
+# in, its exit status and output out.
 #
 # The test writes two stub Stacks, "stub" and "other", in a temp folder and moves the Stack
 # folder there with MS_KIT_STACKS_DIR, as it moves the projects folder with MS_KIT_PROJECTS_DIR.
@@ -9,7 +9,8 @@
 # STUB_EXIT. The test script gives STUB_TOTALS to the kit helper stack_test_result when it is set.
 # The check script of the stub exits with STUB_EXIT, with one finding when it is 1. check.sh
 # also runs the commit check of the harness core, on small git repositories. The cases of the
-# commit check itself are in kit/scripts/test-check.sh.
+# commit check itself are in kit/scripts/test-check.sh. The version script of the stub keeps the
+# version in the file VERSION of the source repository, and logs each call in version-calls.
 # The test needs no JDK, and it names no real Stack.
 #
 # Usage: bash kit/scripts/test-dispatch.sh
@@ -88,6 +89,27 @@ case "${STUB_EXIT:-0}" in
 esac
 EOF
 chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/check.sh"
+put "$MS_KIT_STACKS_DIR/stub/scripts/version.sh" <<'EOF'
+#!/usr/bin/env bash
+source "$MS_KIT_LIB_DIR/stack.sh"
+echo "$*" >> version-calls
+case "${1:-}" in
+  read)
+    [ -z "${STUB_READ_EXIT:-}" ] || { echo "the read of the stub failed"; exit "$STUB_READ_EXIT"; }
+    [ -f VERSION ] || stack_result version 3 "no VERSION file"
+    cat VERSION
+    ;;
+  set)
+    [ $# -eq 2 ] || stack_result version 2 "set takes one version"
+    [ -z "${STUB_SET_EXIT:-}" ] || stack_result version "$STUB_SET_EXIT" "the set of the stub failed"
+    printf '%s\n' "${STUB_SET_WRONG:-$2}" > VERSION
+    echo "stub version: set $2 in VERSION"
+    stack_result version 0
+    ;;
+  *) stack_result version 2 "unknown act: ${1:-none}" ;;
+esac
+EOF
+chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/version.sh"
 stack other "OTHER_KEY"
 # A file in the Stack folder that is not a folder is not a Stack.
 echo "# The contract." > "$MS_KIT_STACKS_DIR/CONTRACT.md"
@@ -398,6 +420,144 @@ expect "check.sh: --repo overrides SOURCE_REPO" 1 "stub check: cwd=$tmp/bad-repo
 
 out="$("$check_sh" --help 2>&1)"; got=$?
 expect "check.sh --help prints the usage" 0 "Usage:"
+
+# --- set-version.sh ---------------------------------------------------------------------------
+
+set_version_sh="$here/set-version.sh"
+mkdir -p "$tmp/version-repo" "$tmp/version-other-repo"
+project version "STACK=stub" "SOURCE_REPO=$tmp/version-repo"
+project version-other "STACK=other" "SOURCE_REPO=$tmp/version-repo"
+
+# run_version <current version> <args...> — writes the current version into the file VERSION of
+# the stub, and runs set-version.sh for the project version; $out, $got, the version after the
+# run in $now, and the calls of the version script of the Stack, joined with |, in $calls.
+run_version() {
+  printf '%s\n' "$1" > "$tmp/version-repo/VERSION"
+  rm -f "$tmp/version-repo/version-calls"
+  shift
+  out="$("$set_version_sh" --project version "$@" 2>&1)"; got=$?
+  now="$(cat "$tmp/version-repo/VERSION")"
+  calls=""
+  [ ! -f "$tmp/version-repo/version-calls" ] || calls="$(tr '\n' '|' < "$tmp/version-repo/version-calls")"
+}
+
+# expect_now <case> <version> — the version after the last run.
+expect_now() {
+  if [ "$now" = "$2" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: want the version %s; got %s\n%s\n\n' "$1" "$2" "$now" "$out"
+  fi
+}
+
+# expect_calls <case> <calls> — the acts of the version script of the last run, joined with |.
+expect_calls() {
+  if [ "$calls" = "$2" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: want the calls "%s"; got "%s"\n%s\n\n' "$1" "$2" "$calls" "$out"
+  fi
+}
+
+run_version 1.2.5
+expect "set-version.sh with no argument prints the current version and the usage" 0 \
+  "current version: 1.2.5" "Usage:"
+expect_calls "set-version.sh with no argument only reads" "read|"
+expect_now "set-version.sh with no argument changes nothing" 1.2.5
+
+# The bump arithmetic.
+for bump_case in "1.2.5|bump|1.2.6" "1.2.5|bump patch|1.2.6" "1.2.5|bump minor|1.3.0" \
+  "1.2.5|bump major|2.0.0" "1.9.9|bump|1.9.10" "9.9.9|bump minor|9.10.0" "0.0.0|bump major|1.0.0" \
+  "1.2.5|1.3.0|1.3.0" "1.2.5|10.20.30|10.20.30"; do
+  IFS='|' read -r from args to <<< "$bump_case"
+  # shellcheck disable=SC2086
+  run_version "$from" $args
+  expect "set-version.sh $args from $from exits 0" 0 "current version: $from" "target version: $to" \
+    "stub version: set $to in VERSION"
+  expect_now "set-version.sh $args from $from sets $to" "$to"
+  expect_calls "set-version.sh $args reads, sets $to, and reads again" "read|set $to|read|"
+  expect_last "set-version.sh $args ends with the result line of the Stack" "version: passed"
+done
+
+run_version 1.2.5 1.2.5
+expect "an exact version that is the current version still calls set" 0 "stub version: set 1.2.5"
+expect_calls "set-version.sh with the current version calls set: a file can drift" \
+  "read|set 1.2.5|read|"
+
+# The strict MAJOR.MINOR.PATCH form of the target.
+for bad in 1.2 1.2.3.4 v1.2.3 1.2.3-SNAPSHOT 1..3 ' 1.2.3' '1.2.3 ' 1.2.x; do
+  run_version 1.2.5 "$bad"
+  expect "the version '$bad' is a usage error" 2 "MAJOR.MINOR.PATCH" "$bad"
+  expect_calls "the version '$bad' never reaches the Stack" ""
+  expect_now "the version '$bad' changes nothing" 1.2.5
+done
+
+run_version 1.2.5 bump huge
+expect "an unknown bump segment is a usage error" 2 "huge" "patch, minor, or major"
+expect_calls "an unknown bump segment never reaches the Stack" ""
+
+run_version 1.2.5 bump minor major
+expect "bump with two segments is a usage error" 2 "bump"
+run_version 1.2.5 1.3.0 1.4.0
+expect "two versions are a usage error" 2 "1.4.0"
+expect_now "a usage error changes nothing" 1.2.5
+run_version 1.2.5 --fast
+expect "an unknown option is a usage error" 2 "--fast"
+
+# The current version.
+run_version 1.2.5-SNAPSHOT
+expect "a current version that is not strict MAJOR.MINOR.PATCH is could not run" 3 \
+  "1.2.5-SNAPSHOT" "MAJOR.MINOR.PATCH"
+expect_last "the result line of a current version that is not strict" \
+  "version: could not run: the current version '1.2.5-SNAPSHOT' is not strict MAJOR.MINOR.PATCH; refusing to guess"
+run_version 1.2.5-SNAPSHOT bump
+expect "bump of a current version that is not strict is could not run" 3 "1.2.5-SNAPSHOT"
+expect_calls "bump of a current version that is not strict never sets" "read|"
+expect_now "bump of a current version that is not strict changes nothing" 1.2.5-SNAPSHOT
+
+run_version "$(printf '1.2.5\n1.2.6')" bump
+expect "a read of more than one line is could not run" 3 "version: could not run"
+expect_calls "a read of more than one line never sets" "read|"
+run_version "" bump
+expect "an empty read is could not run" 3 "version: could not run"
+
+# The statuses of the Stack.
+for status in 1 2 3; do
+  out="$(STUB_READ_EXIT=$status "$set_version_sh" --project version bump 2>&1)"; got=$?
+  expect "exit $status of the read of the Stack reaches the caller" "$status" \
+    "the read of the stub failed"
+done
+for status in 1 2 3; do
+  printf '1.2.5\n' > "$tmp/version-repo/VERSION"
+  out="$(STUB_SET_EXIT=$status "$set_version_sh" --project version bump 2>&1)"; got=$?
+  expect "exit $status of the set of the Stack reaches the caller" "$status" \
+    "the set of the stub failed"
+done
+out="$(STUB_READ_EXIT=7 "$set_version_sh" --project version 2>&1)"; got=$?
+expect "an exit status of the version script outside the contract is could not run" 3 "exited 7"
+
+printf '1.2.5\n' > "$tmp/version-repo/VERSION"
+out="$(STUB_SET_WRONG=9.9.9 "$set_version_sh" --project version bump 2>&1)"; got=$?
+expect "a second read that does not give the target is a failure" 1 "9.9.9" "1.2.6"
+expect_last "the result line of a second read that does not give the target" \
+  "version: failed: a second read gives '9.9.9', not the target '1.2.6'"
+
+out="$("$set_version_sh" --project version-other bump 2>&1)"; got=$?
+expect "a Stack with no version script is could not run" 3 "no version operation"
+
+printf '3.0.0\n' > "$tmp/version-other-repo/VERSION"
+out="$("$set_version_sh" --project version --repo "$tmp/version-other-repo" bump 2>&1)"; got=$?
+expect "set-version.sh: --repo overrides SOURCE_REPO" 0 "target version: 3.0.1"
+if [ "$(cat "$tmp/version-other-repo/VERSION")" = 3.0.1 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL set-version.sh --repo sets the version in that repository"
+fi
+
+out="$("$set_version_sh" --help 2>&1)"; got=$?
+expect "set-version.sh --help prints the usage" 0 "Usage:" "bump [patch|minor|major]"
 
 # --- STACK ------------------------------------------------------------------------------------
 

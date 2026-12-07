@@ -155,13 +155,63 @@ kit/scripts/check.sh [--project <name>] [--repo <path>]
   exits `2` on a usage error and on a `service.env` error (`DEFAULT_BRANCH` is mandatory for
   it).
 
+### `version`
+
+`version` reads, sets or bumps the version of the service.
+
+```bash
+kit/scripts/set-version.sh [--project <name>] [--repo <path>]                      # read
+kit/scripts/set-version.sh [--project <name>] [--repo <path>] <X.Y.Z>              # set
+kit/scripts/set-version.sh [--project <name>] [--repo <path>] bump [patch|minor|major]
+```
+
+- **The neutral part.** `set-version.sh` holds the three forms, the strict `MAJOR.MINOR.PATCH`
+  rule and the bump arithmetic: `bump` adds one to the patch (the default), the minor or the
+  major segment, and sets each segment after it to `0`. It checks the form of the arguments
+  before it reads `service.env`. A target that is not strict `MAJOR.MINOR.PATCH`, an unknown
+  segment, and an extra argument are usage errors, exit `2`, and the Stack never runs.
+- **The two acts of the Stack.** The Stack supplies one script, `scripts/version.sh`, with two
+  acts. The entry point gives the act as the first argument:
+  - `version.sh read` prints the current version, as the files of the service hold it. On a
+    success the output is exactly one line, the version, and nothing else: it is the value,
+    not a result line. When the Stack cannot read the version, the last line is the result
+    line `version: could not run: <reason>`, exit `3`.
+  - `version.sh set <version>` sets the version in each file that holds it, and then checks its
+    own edit (the self-check): no file holds the old version, and a read gives the new one.
+    The Stack lists the changed files, or says that each file already holds the version. The
+    last line is the result line. The entry point calls `set` also when the target is the
+    current version: a file can drift from the others, and `set` corrects it. When a file
+    cannot take the version, `set` changes no file and exits `3`.
+
+  The strict form is not the business of the Stack: the entry point gives `set` a strict
+  version only. A Stack can still refuse a version that its own files cannot take, with exit
+  `2`.
+- **The flow.** The entry point runs `read`. A current version that is not strict
+  `MAJOR.MINOR.PATCH` is could not run, exit `3`: the entry point refuses to guess. With no
+  argument, it prints `current version: <X.Y.Z>` and its usage, and exits `0`. Else it
+  computes the target, prints the current and the target version, runs `set`, and then
+  `read` a second time. When the second read does not give the target, the last line is
+  `version: failed: a second read gives '<version>', not the target '<X.Y.Z>'`, exit `1`.
+- **Output:** the Stack chooses the lines of `set` before the last one. The last line is the
+  result line: `version: passed`, `version: failed: <reason>`,
+  `version: usage error: <reason>` or `version: could not run: <reason>`.
+- **Exit status of the Stack script:** `read`: `0` read; `2` a wrong argument, or a Stack key
+  that the read needs has no value; `3` could not run (no build file, no version in it).
+  `set`: `0` set, or each file already holds the version; `1` a write or the self-check failed;
+  `2` a wrong argument; `3` could not run, and no file changed.
+- **Exit status of `set-version.sh`:** the status of the Stack script, and in addition: `2`
+  for a wrong form of the arguments; `3` for a current version that is not strict, and for a
+  `read` that exits `0` with an output that is not one line; `1` when the second read does
+  not give the target. `version` edits files only: it never runs git, commits, tags or builds.
+
 ## The result line
 
 The last line of the output of a Stack script is its result line: `<operation>: passed`,
 `<operation>: failed[: <reason>]`, `<operation>: usage error: <reason>` or
 `<operation>: could not run: <reason>`. The helper `stack_result` of the kit prints it and exits
 with the status (see "The helpers of the kit"). The result line of `test` after a run is its
-total line (see "`test`").
+total line (see "`test`"). The act `read` of `version` prints, on a success, only the version
+and no result line (see "`version`").
 
 ## The exit statuses
 
@@ -312,11 +362,13 @@ asserts its exit status and its output.
   test or more; `test.sh` with `TEST_SELECTOR` of the sample exits `0` and its total line shows
   one test or more; `check.sh` before `build.sh` exits `3` and names `build.sh`; `check.sh` after
   `build.sh` exits `0` and ends with `check: passed`; `check.sh` on the seeded violation exits
-  `1` with a line that starts with `CHECK_RULE`. A Stack is complete when the conformance test
-  passes.
+  `1` with a line that starts with `CHECK_RULE`; `set-version.sh` reads the version of the
+  sample, sets an exact version, bumps the patch and the minor segment, and after each change a
+  second read gives the new value. A Stack is complete when the conformance test passes.
 - **The dispatch test,** `kit/scripts/test-dispatch.sh`, writes stub Stacks in a temp folder and
-  tests the dispatch through `build.sh`, `test.sh` and `check.sh`: the exit statuses, the join of
-  the commit check and the Stack check, the `STACK` errors,
+  tests the dispatch through `build.sh`, `test.sh`, `check.sh` and `set-version.sh`: the exit
+  statuses, the join of the commit check and the Stack check, the bump arithmetic and the strict
+  version form, the `STACK` errors,
   the key errors, the manifest errors, the selectors that reach the Stack, and the context and
   the helpers that a Stack script gets (the total line of `stack_test_result` among them). It needs no JDK,
   and it names no real Stack. `MS_KIT_STACKS_DIR` moves the Stack folder for the kit tests only,

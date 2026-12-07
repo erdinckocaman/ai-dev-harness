@@ -24,8 +24,9 @@ as the team keeps them.
    - `test.sh` — a test tool can pass when no test ran, for example on a selector with no
      match, and can print wrong counts. The script ends with one total line (tests, failures,
      errors, skipped) from the reports of the run, and fails when zero tests ran.
-   - `set-version.sh` — sets one version in every `pom.xml` and the Helm `appVersion`, then
-     verifies that no stale reference is left.
+   - `set-version.sh` — sets one version in each file of the service that holds it (for a
+     Maven service, each `pom.xml` and the Helm `appVersion`). The Stack of the service
+     checks that no stale reference is left, and a second read must give the new version.
    - `run-suite.sh` — runs [hurl](https://hurl.dev) acceptance suites with **gates**: a block
      for an endpoint that the target has not shipped yet is skipped by version; a block that
      needs a special arrangement of the target runs only when you declare it.

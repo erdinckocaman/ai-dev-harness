@@ -37,9 +37,11 @@ PROJECTS_DIR="$HARNESS_ROOT/projects"
 # The one service.env parser and key list (service_env_get, service_env_var).
 # shellcheck source=../../../../kit/scripts/lib/service-env.sh
 source "$HARNESS_ROOT/kit/scripts/lib/service-env.sh"
-# The root version, read as set-version.sh reads it (pom_root_version).
-# shellcheck source=../../../../kit/scripts/lib/pom.sh
-source "$HARNESS_ROOT/kit/scripts/lib/pom.sh"
+# The root version, read as the version operation of the Stack reads it (pom_root_version).
+# The fit check moves into the detect of the Stack later; until then this script reads the
+# helper in the Stack folder.
+# shellcheck source=../../../../stacks/spring-boot-maven/scripts/lib/pom.sh
+source "$HARNESS_ROOT/stacks/spring-boot-maven/scripts/lib/pom.sh"
 
 usage() {
   sed -n '/^# Usage:/,/^# Exit status/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
