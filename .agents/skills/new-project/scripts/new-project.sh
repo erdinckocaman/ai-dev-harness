@@ -357,7 +357,7 @@ svc_default_branch="$default_branch"
 value_of() {
   local var
   var="$(service_env_var "$1")"
-  if [ -n "$var" ]; then printf '%s\n' "${!var-}"; fi
+  printf '%s\n' "${!var-}"
 }
 shown_value() {
   local value

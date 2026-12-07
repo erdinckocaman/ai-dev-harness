@@ -93,6 +93,10 @@ entry_run() {
     exit 3
   fi
 
+  # A MS_KIT_SVC_ variable of the caller's environment never reaches the Stack.
+  for var in $(compgen -e | grep '^MS_KIT_SVC_'); do
+    unset "$var"
+  done
   export MS_KIT_REPO="$repo" MS_KIT_PROJECT="$project_name" MS_KIT_PROJECT_DIR="$project_dir" \
     MS_KIT_STACK="$stack_name" MS_KIT_STACK_DIR="$stack_dir" MS_KIT_LIB_DIR="$MS_KIT_SCRIPTS_DIR/lib"
   for key in $SERVICE_ENV_COMMON_KEYS $stack_keys; do
@@ -100,7 +104,7 @@ entry_run() {
     export "MS_KIT_SVC_$key=${!var}"
   done
 
-  (cd "$repo" && "$script" ${entry_args[@]+"${entry_args[@]}"})
+  (cd "$repo" || exit 3; "$script" ${entry_args[@]+"${entry_args[@]}"})
   status=$?
   case "$status" in
     0|1|2|3) exit "$status" ;;

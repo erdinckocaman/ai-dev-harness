@@ -48,6 +48,7 @@ echo "stub build: stack dir=$MS_KIT_STACK_DIR"
 echo "stub build: lib=$MS_KIT_LIB_DIR"
 echo "stub build: STUB_KEY=$MS_KIT_SVC_STUB_KEY"
 echo "stub build: DEFAULT_BRANCH=$MS_KIT_SVC_DEFAULT_BRANCH"
+echo "stub build: leftover=${MS_KIT_SVC_LEFTOVER-unset}"
 exit "${STUB_EXIT:-0}"
 EOF
 chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/build.sh"
@@ -110,6 +111,9 @@ expect "the Stack script runs in the source repository" 0 "stub build: cwd=$tmp/
 expect "the parser accepts a common key and a key of the Stack" 0 \
   "stub build: STUB_KEY=a value" "stub build: DEFAULT_BRANCH=main"
 
+out="$(MS_KIT_SVC_LEFTOVER=stale "$build" --project good 2>&1)"; got=$?
+expect "a MS_KIT_SVC_ variable of the caller never reaches the Stack" 0 "stub build: leftover=unset"
+
 for status in 0 1 2 3; do
   out="$(STUB_EXIT=$status "$build" --project good 2>&1)"; got=$?
   expect "exit $status of the Stack script reaches the caller" "$status" "stub build:"
@@ -161,6 +165,10 @@ expect_no "a file in the Stack folder is not listed as a Stack" "CONTRACT.md"
 project bad-stack "STACK=../stacks/stub" "SOURCE_REPO=$tmp/repo"
 run --project bad-stack
 expect "a STACK that is not a folder name is exit 2" 2 "STACK" "other, stub"
+
+project upper-stack "STACK=Stub" "SOURCE_REPO=$tmp/repo"
+out="$(LC_ALL=en_US.UTF-8 LC_COLLATE=en_US.UTF-8 "$build" --project upper-stack 2>&1)"; got=$?
+expect "a STACK with an uppercase letter is exit 2, in any locale" 2 "STACK=Stub"
 
 project empty-stack "STACK=" "SOURCE_REPO=$tmp/repo"
 run --project empty-stack

@@ -48,6 +48,10 @@ MS_KIT_STACKS_DIR="${MS_KIT_STACKS_DIR:-$MS_KIT_SCRIPTS_DIR/../../stacks}"
 if [ -d "$MS_KIT_STACKS_DIR" ]; then
   MS_KIT_STACKS_DIR="$(cd "$MS_KIT_STACKS_DIR" && pwd -P)"
 fi
+# The characters of names, listed: a range such as a-z depends on the locale.
+MS_KIT_LOWER=abcdefghijklmnopqrstuvwxyz
+MS_KIT_UPPER=ABCDEFGHIJKLMNOPQRSTUVWXYZ
+MS_KIT_DIGITS=0123456789
 # The keys that the harness core reads, for a service of any Stack.
 SERVICE_ENV_COMMON_KEYS="STACK SOURCE_REPO DEFAULT_BRANCH"
 # The file name of the manifest in a Stack folder.
@@ -167,7 +171,9 @@ stack_folders() {
 # contract version: see stack_contract_check.
 stack_manifest_load() {
   local dir="$1" file="$1/$STACK_MANIFEST" line rc key seen="" word
-  local key_re='^[A-Z][A-Z0-9_]*$' tool_re='^[A-Za-z0-9._-]+:[A-Za-z0-9._+-]+$'
+  # The characters are listed: a range such as A-Z depends on the locale.
+  local key_re="^[$MS_KIT_UPPER][$MS_KIT_UPPER${MS_KIT_DIGITS}_]*\$"
+  local tool_re="^[$MS_KIT_LOWER$MS_KIT_UPPER$MS_KIT_DIGITS._-]+:[$MS_KIT_LOWER$MS_KIT_UPPER$MS_KIT_DIGITS._+-]+\$"
   stack_contract_version="" stack_optional_operations="" stack_keys="" stack_toolchain=""
   [ -f "$file" ] || { echo "error: the Stack folder $dir has no manifest ($STACK_MANIFEST)" >&2; return 1; }
   while IFS= read -r line || [ -n "$line" ]; do
@@ -241,8 +247,10 @@ load_stack() {
     exit 2
   fi
   stack_dir="$MS_KIT_STACKS_DIR/$stack_name"
+  # Only lowercase letters, digits and hyphens: no path, and no other case of a folder name on
+  # a file system that ignores case.
   case "$stack_name" in
-    *[!a-z0-9-]*) stack_dir="" ;;
+    *[!"$MS_KIT_LOWER$MS_KIT_DIGITS"-]*) stack_dir="" ;;
   esac
   if [ -z "$stack_dir" ] || [ ! -d "$stack_dir" ]; then
     echo "error: STACK=$stack_name in $file names no Stack folder. The Stack folders in $MS_KIT_STACKS_DIR: $(stack_folders)" >&2
