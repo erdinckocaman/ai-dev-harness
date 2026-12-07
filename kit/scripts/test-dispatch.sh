@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Tests for the dispatch of the Stack contract at its outer seam: a neutral entry point
-# (kit/scripts/build.sh, kit/scripts/test.sh) in, its exit status and output out.
+# (kit/scripts/build.sh, kit/scripts/test.sh, kit/scripts/check.sh) in, its exit status and
+# output out.
 #
 # The test writes two stub Stacks, "stub" and "other", in a temp folder and moves the Stack
 # folder there with MS_KIT_STACKS_DIR, as it moves the projects folder with MS_KIT_PROJECTS_DIR.
 # The build script and the test script of the stub print what they receive and exit with
 # STUB_EXIT. The test script gives STUB_TOTALS to the kit helper stack_test_result when it is set.
+# The check script of the stub exits with STUB_EXIT, with one finding when it is 1. check.sh
+# also runs the commit check of the harness core, on small git repositories. The cases of the
+# commit check itself are in kit/scripts/test-check.sh.
 # The test needs no JDK, and it names no real Stack.
 #
 # Usage: bash kit/scripts/test-dispatch.sh
@@ -71,6 +75,19 @@ echo "stub test: repo=$MS_KIT_REPO"
 exit "${STUB_EXIT:-0}"
 EOF
 chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/test.sh"
+put "$MS_KIT_STACKS_DIR/stub/scripts/check.sh" <<'EOF'
+#!/usr/bin/env bash
+source "$MS_KIT_LIB_DIR/stack.sh"
+echo "stub check: args=$*"
+echo "stub check: cwd=$(pwd -P)"
+case "${STUB_EXIT:-0}" in
+  0) stack_result check 0 ;;
+  1) echo "STUB-1  file.txt: a finding of the stub"; stack_result check 1 "1 violation" ;;
+  3) stack_result check 3 "a tool of the stub is missing" ;;
+  *) exit "$STUB_EXIT" ;;
+esac
+EOF
+chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/check.sh"
 stack other "OTHER_KEY"
 # A file in the Stack folder that is not a folder is not a Stack.
 echo "# The contract." > "$MS_KIT_STACKS_DIR/CONTRACT.md"
@@ -255,6 +272,132 @@ expect_last "the total line of a failed tool" "test: failed: tests 3, failures 0
 
 out="$(STUB_TOTALS="0 three 0 0 0" "$test_sh" --project good 2>&1)"; got=$?
 expect "a total that is not a number is could not run" 3 "test: could not run"
+
+# --- check.sh ---------------------------------------------------------------------------------
+
+check_sh="$here/check.sh"
+
+# git_as_test <args...> — git with a fixed author and no hook or signature of the caller.
+git_as_test() {
+  git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@"
+}
+
+# branch_repo <dir> <message> — a git repository whose branch is one commit, with that message,
+# after origin/main.
+branch_repo() {
+  git_as_test init -q -b main "$1"
+  echo one > "$1/file.txt"
+  git_as_test -C "$1" add -A
+  git_as_test -C "$1" commit -q -m "chore: add a file"
+  git_as_test -C "$1" update-ref refs/remotes/origin/main main
+  echo two >> "$1/file.txt"
+  git_as_test -C "$1" commit -q -am "$2"
+}
+branch_repo "$tmp/clean-repo" "feat: change the file"
+branch_repo "$tmp/bad-repo" "Changed the file"
+project check-clean "STACK=stub" "SOURCE_REPO=$tmp/clean-repo" "DEFAULT_BRANCH=main"
+project check-bad "STACK=stub" "SOURCE_REPO=$tmp/bad-repo" "DEFAULT_BRANCH=main"
+project check-no-origin "STACK=stub" "SOURCE_REPO=$tmp/clean-repo" "DEFAULT_BRANCH=nope"
+project check-other "STACK=other" "SOURCE_REPO=$tmp/clean-repo" "DEFAULT_BRANCH=main"
+project check-no-branch "STACK=stub" "SOURCE_REPO=$tmp/clean-repo"
+
+# run_check <project> [STUB_EXIT] — runs check.sh; the output in $out, the exit status in $got.
+run_check() {
+  out="$(STUB_EXIT="${2:-0}" "$check_sh" --project "$1" 2>&1)"; got=$?
+}
+
+# expect_line <case> <regex> — a line of the output of the last run matches the regex.
+expect_line() {
+  if printf '%s\n' "$out" | grep -qE -- "$2"; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: no line matches "%s"\n%s\n\n' "$1" "$2" "$out"
+  fi
+}
+
+# expect_order <case> <first text> <second text> — the first text comes before the second.
+expect_order() {
+  local first second
+  first="$(printf '%s\n' "$out" | grep -nF -- "$2" | head -n 1 | cut -d: -f1)"
+  second="$(printf '%s\n' "$out" | grep -nF -- "$3" | head -n 1 | cut -d: -f1)"
+  if [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: want "%s" before "%s"\n%s\n\n' "$1" "$2" "$3" "$out"
+  fi
+}
+
+run_check check-clean 0
+expect "check.sh passes when the commit check and the Stack check pass" 0 \
+  "Commit check: passed" "stub check: args=" "Stack check: passed"
+expect "the check script of the Stack runs in the source repository" 0 \
+  "stub check: cwd=$tmp/clean-repo"
+expect_order "check.sh runs the commit check first, then the Stack check" \
+  "Commit check: passed" "stub check: args="
+expect_last "the last line of a pass is the result line" "check: passed"
+
+run_check check-clean 1
+expect "a violation of the Stack check is exit 1" 1 "Commit check: passed"
+expect_line "a finding of the Stack check starts with its rule ID" '^STUB-1  file.txt'
+expect_last "the result line names the Stack check" "check: failed: violations: Stack check (stub)"
+
+run_check check-bad 0
+expect "a violation of the commit check is exit 1" 1 "Stack check: passed"
+expect_line "a finding of the commit check starts with its rule ID" '^CORE-11  [0-9a-f]+ "Changed the file"'
+expect_last "the result line names the commit check" "check: failed: violations: Commit check"
+
+run_check check-bad 1
+expect "check.sh runs the Stack check also after a violation of the commit check" 1 \
+  "stub check: args="
+expect_line "both findings: the commit check" '^CORE-11  '
+expect_line "both findings: the Stack check" '^STUB-1  '
+expect_last "the result line names both checks" \
+  "check: failed: violations: Commit check, Stack check (stub)"
+
+run_check check-bad 3
+expect "a violation and a Stack check that could not run is exit 1" 1 \
+  "check: could not run: a tool of the stub is missing"
+expect_last "the result line names the violation and the check that could not run" \
+  "check: failed: violations: Commit check; could not run: Stack check (stub)"
+
+run_check check-clean 3
+expect "a Stack check that could not run is exit 3, never a pass" 3 "Commit check: passed"
+expect_last "the result line of could not run" "check: could not run: Stack check (stub)"
+
+run_check check-clean 2
+expect "a usage error of the Stack check is could not run" 3 "exited 2"
+
+run_check check-clean 7
+expect "an exit status of the Stack check outside the contract is could not run" 3 "exited 7"
+
+run_check check-no-origin 0
+expect "a commit check that could not run is exit 3, and the Stack check still runs" 3 \
+  "origin/nope" "stub check: args="
+expect_last "the result line names the commit check" "check: could not run: Commit check"
+
+run_check check-no-origin 1
+expect "a Stack violation and a commit check that could not run is exit 1" 1 "origin/nope"
+expect_last "the result line of a violation and a check that could not run" \
+  "check: failed: violations: Stack check (stub); could not run: Commit check"
+
+run_check check-other 0
+expect "a Stack with no check script is could not run, after the commit check" 3 \
+  "Commit check: passed" "no check operation"
+
+run_check check-no-branch 0
+expect "no DEFAULT_BRANCH is a usage error" 2 "DEFAULT_BRANCH"
+
+out="$("$check_sh" --project check-clean --strict 2>&1)"; got=$?
+expect "check.sh takes no argument" 2 "--strict"
+
+out="$("$check_sh" --project check-clean --repo "$tmp/bad-repo" 2>&1)"; got=$?
+expect "check.sh: --repo overrides SOURCE_REPO" 1 "stub check: cwd=$tmp/bad-repo" "CORE-11"
+
+out="$("$check_sh" --help 2>&1)"; got=$?
+expect "check.sh --help prints the usage" 0 "Usage:"
 
 # --- STACK ------------------------------------------------------------------------------------
 

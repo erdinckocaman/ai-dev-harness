@@ -22,7 +22,15 @@
 #                                   run found, the skipped ones too. A count that is not a number
 #                                   is exit 3.
 #
+#   changes_base, changes_commits, changes_files <filter>, changes_old_files <filter>
+#                                   what the branch changes since the default branch: the
+#                                   helpers of lib/changes.sh, sourced here. A Stack check lists
+#                                   the changed files with them and holds no git logic of its own.
+#
 # The entry point gives TOOLCHAIN in MS_KIT_TOOLCHAIN. Runs on bash 3.2.
+
+# shellcheck source=changes.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/changes.sh"
 
 stack_pin() {
   local entry entries=()

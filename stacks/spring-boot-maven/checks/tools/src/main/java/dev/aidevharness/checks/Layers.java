@@ -14,7 +14,8 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * The layer model of standards/checks/architecture.properties, relative to one base package.
+ * The layer model of architecture.properties (the checks folder of the Stack), relative to one
+ * base package.
  * A class belongs to the layer of the first package segment below the base package that names
  * a layer.
  */

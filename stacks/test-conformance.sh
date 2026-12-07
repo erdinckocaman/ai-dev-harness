@@ -40,12 +40,12 @@ not_ok() {
   printf 'FAIL %s: %s\n\n' "$1" "$2"
 }
 
-# entry <entry point> <stack> <args...> — runs kit/scripts/<entry point> for the project of the
-# Stack; the output in $out, the exit status in $got.
+# entry <entry point> <project> <args...> — runs kit/scripts/<entry point> for the project (a copy
+# of the sample of a Stack, see sample_copy); the output in $out, the exit status in $got.
 entry() {
-  local script="$1" stack="$2"
+  local script="$1" project="$2"
   shift 2
-  out="$("$kit/$script" --project "$stack" "$@" 2>&1)"; got=$?
+  out="$("$kit/$script" --project "$project" "$@" 2>&1)"; got=$?
 }
 
 # expect <case> <exit> <text>... — the last run exited <exit> and its output holds each text.
@@ -77,6 +77,17 @@ expect_total() {
     ok "$1"
   else
     not_ok "$1" "want one test or more; got '$last'"
+  fi
+}
+
+# expect_rule_line <case> <rule ID> — a line of the output of the last run starts with the rule
+# ID and two spaces: a finding of check (CONTRACT.md, "check").
+expect_rule_line() {
+  if printf '%s\n' "$out" | awk -v start="$2  " 'index($0, start) == 1 { found = 1 } END { exit !found }'; then
+    ok "$1"
+  else
+    not_ok "$1" "want a line that starts with '$2  '
+$out"
   fi
 }
 
@@ -179,16 +190,18 @@ sample_value() {
   manifest_value "$file" "$2"
 }
 
-# sample_copy <stack> — copies sample/repo of the Stack into a temp folder, commits it, pushes it
-# to a bare origin, and writes the project folder projects/<stack>/ with the sample service.env
-# of the Stack and the common values of the copy. Returns 1 when the Stack has no sample.
+# sample_copy <stack> [<project>] — copies sample/repo of the Stack into the temp folder
+# <project>/repo, commits it, pushes it to a bare origin, and writes the project folder
+# projects/<project>/ with the sample service.env of the Stack and the common values of the copy.
+# The project is the Stack name when it is not given. Returns 1 when the Stack has no sample.
 sample_copy() {
-  local stack="$1" sample="$here/$1/sample" repo="$tmp/$1/repo" origin="$tmp/$1/origin.git"
+  local stack="$1" project="${2:-$1}" sample="$here/$1/sample"
+  local repo="$tmp/$project/repo" origin="$tmp/$project/origin.git"
   if [ ! -d "$sample/repo" ] || [ ! -f "$sample/service.env" ]; then
     not_ok "$stack: the sample repository exists" "no $sample/repo or no $sample/service.env"
     return 1
   fi
-  mkdir -p "$tmp/$stack" "$MS_KIT_PROJECTS_DIR/$stack"
+  mkdir -p "$tmp/$project" "$MS_KIT_PROJECTS_DIR/$project"
   cp -R "$sample/repo" "$repo"
   git_as_test init -q -b main "$repo" \
     && git_as_test -C "$repo" add -A \
@@ -196,12 +209,12 @@ sample_copy() {
     && git_as_test init -q --bare "$origin" \
     && git_as_test -C "$repo" remote add origin "$origin" \
     && git_as_test -C "$repo" push -q origin main \
-    || { not_ok "$stack: the copy of the sample repository" "git failed"; return 1; }
+    || { not_ok "$project: the copy of the sample repository" "git failed"; return 1; }
   {
     grep -vE '^[[:space:]]*(STACK|SOURCE_REPO|DEFAULT_BRANCH)[[:space:]]*=' "$sample/service.env"
     printf 'STACK=%s\nSOURCE_REPO=%s\nDEFAULT_BRANCH=main\n' "$stack" "$repo"
-  } > "$MS_KIT_PROJECTS_DIR/$stack/service.env"
-  ok "$stack: the copy of the sample repository"
+  } > "$MS_KIT_PROJECTS_DIR/$project/service.env"
+  ok "$project: the copy of the sample repository"
 }
 
 # --- The operations ---------------------------------------------------------------------------
@@ -209,6 +222,11 @@ sample_copy() {
 # run_operations <stack> — one block for each operation, through its neutral entry point.
 run_operations() {
   local stack="$1"
+
+  # check, before build: its precondition does not hold
+  entry check.sh "$stack"
+  expect "$stack: check.sh before build.sh exits 3 and names build.sh" 3 "build.sh" \
+    "check: could not run"
 
   # build
   entry build.sh "$stack"
@@ -229,6 +247,33 @@ run_operations() {
     expect "$stack: test.sh with the sample selector exits 0" 0
     expect_total "$stack: the total line of test.sh with the sample selector shows one test or more"
   fi
+
+  # check
+  entry check.sh "$stack"
+  expect "$stack: check.sh exits 0 for the sample repository" 0
+  expect_last "$stack: check.sh ends with its result line" "check: passed"
+  check_violation "$stack"
+}
+
+# check_violation <stack> — check reports the seeded violation of the sample: a second copy of
+# the sample, with the files of sample/violation/ copied over it, builds, and check.sh exits 1
+# with a finding of CHECK_RULE of the sample.
+check_violation() {
+  local stack="$1" rule project="$1-violation"
+  rule="$(sample_value "$stack" CHECK_RULE)"
+  if [ -z "$rule" ] || [ ! -d "$here/$stack/sample/violation" ]; then
+    not_ok "$stack: the sample supplies a seeded violation" \
+      "no CHECK_RULE in $here/$stack/sample/conformance.env, or no $here/$stack/sample/violation/"
+    return
+  fi
+  sample_copy "$stack" "$project" || return
+  cp -R "$here/$stack/sample/violation/." "$tmp/$project/repo/"
+  entry build.sh "$project"
+  expect "$stack: build.sh exits 0 for the sample with its seeded violation" 0
+  entry check.sh "$project"
+  expect "$stack: check.sh exits 1 for the seeded violation" 1
+  expect_rule_line "$stack: check.sh reports the seeded violation with a line that starts with $rule" \
+    "$rule"
 }
 
 # --- Each Stack -------------------------------------------------------------------------------

@@ -20,9 +20,12 @@ stacks/<stack>/
   manifest.env        the manifest: only what a script cannot say
   scripts/<op>.sh     one executable script for each operation of the Stack
   scripts/lib/        optional: the helpers that the scripts of the Stack share
+  checks/             optional: the check tools of the Stack and their values (see "check")
   sample/repo/        the sample repository (see "The sample repository")
   sample/service.env  the service.env of the sample repository
   sample/conformance.env  the values of the sample that the conformance test cannot know
+  sample/violation/   the seeded violation: files that the conformance test copies over a copy
+                      of the sample repository
   tests/test-*.sh     optional: the tests of the Stack, through the entry points
 ```
 
@@ -99,6 +102,59 @@ kit/scripts/test.sh [--project <name>] [--repo <path>] [--] [<selector>...]
   `3` could not run (a missing tool, a tool that does not meet its pin, no build file in the
   repository).
 
+### `check`
+
+`check` tells if the service meets the mechanical rules: the rules that a tool checks.
+
+```bash
+kit/scripts/check.sh [--project <name>] [--repo <path>]
+```
+
+- **Precondition:** `build` ran, and no source changed since. `check` never builds. With no
+  build output, or with stale build output, the Stack check runs none of its checks: it exits
+  `3`, and its result line names `build.sh`. What the build output is, and when it is stale,
+  belongs to the Stack. The check tools of a Stack are build output too: `build` makes them.
+  The commit check does not need the build output, and runs.
+- **Arguments:** none. The entry point stops with exit `2` on an argument.
+- **Two checks.** `check.sh` runs the commit check of the harness core first, then the `check`
+  script of the Stack. It runs both, also when the first one finds a violation or cannot run,
+  and then reports.
+  - **The commit check** (CORE-11 to CORE-14): CORE-11 to CORE-13 on each commit of
+    `origin/<DEFAULT_BRANCH>..HEAD`, and CORE-14 on each file that the branch changes, the
+    working tree included. Its values are in `standards/checks/commit-check.conf`.
+  - **The check of the Stack:** the checks of the rules of the Stack, with their values in the
+    Stack folder. A check that reads the changed files lists them with the helpers of the kit
+    (`changes_files`, `changes_old_files`, see "The helpers of the kit"). The Stack holds no git
+    logic of its own.
+- **The finding line.** Each finding is one line that starts with the rule ID of the guideline
+  that it breaks, then two spaces, then the place and the reason. A check of a Stack that has
+  no rule (an opt-in check of a service) starts its lines with a fixed upper-case name instead,
+  and the Stack documents it:
+
+  ```
+  JAVA-1  src/main/java/com/example/orders/service/OrderService.java:14: Line is longer than 120 characters (found 144).
+  CORE-11  fdd107f "Added a property file": not <type>(<scope>): <subject>, type one of feat|fix|...
+  ```
+
+- **Output:** the Stack chooses its lines before the last one, for example one section for each
+  of its checks. The last line of the Stack script is its result line (see "The result line").
+  The last line of `check.sh` is the result line of the two checks together:
+
+  ```
+  check: passed
+  check: failed: violations: <checks>[; could not run: <checks>]
+  check: could not run: <checks>
+  ```
+
+- **Exit status of the Stack script:** `0` no violation; `1` a violation; `2` an argument;
+  `3` the precondition does not hold, or no violation and a check could not run (a missing
+  tool).
+- **Exit status of `check.sh`:** `1` when either check found a violation, also when the other
+  one could not run; else `3` when either check could not run; else `0`. A Stack script that
+  exits `2`, or exits with a status outside the contract, could not run. `check.sh` itself
+  exits `2` on a usage error and on a `service.env` error (`DEFAULT_BRANCH` is mandatory for
+  it).
+
 ## The result line
 
 The last line of the output of a Stack script is its result line: `<operation>: passed`,
@@ -165,6 +221,14 @@ A Stack script can source `$MS_KIT_LIB_DIR/stack.sh`:
 | `stack_meets_pin <version> <pin>` | True when the version meets the pin |
 | `stack_result <operation> <status> [<reason>]` | Prints the result line and exits with the status |
 | `stack_test_result <tool status> <tests> <failures> <errors> <skipped>` | Prints the total line of `test` and exits: `0` when the test tool exited `0`, one test or more ran (`tests` minus `skipped`), and no test failed or erred; else `1`. A count that is not a number is exit `3` |
+| `changes_files <filter>` | Prints the files that the branch changes since the default branch (the merge base of `origin/<DEFAULT_BRANCH>` and `HEAD`), in the working tree: one path for each line, relative to the repository. `<filter>` is the letters of `git diff --diff-filter` (`A` added, `M` modified, `R` renamed, the new path, ...). With `A`, the untracked files that git does not ignore count as added |
+| `changes_old_files <filter>` | Prints `<status><tab><path>` for each file of the default branch that the working tree modifies (`M`), deletes (`D`) or renames (`R`): the path before the change |
+| `changes_commits`, `changes_base` | Print the commits `origin/<DEFAULT_BRANCH>..HEAD`, oldest first, and the merge base |
+
+The `changes_` helpers are in `kit/scripts/lib/changes.sh`; `stack.sh` sources it, and the commit
+check of the core uses it too. When the changes cannot be found (no git repository, no
+`origin/<DEFAULT_BRANCH>`), a helper prints the reason as one line and returns `1`: the check
+that needs it could not run.
 
 ## `STACK` and the keys of `service.env`
 
@@ -193,6 +257,10 @@ call has these steps:
    with the arguments of step 1. When the Stack has no executable script for the operation,
    the entry point exits `3`.
 5. The exit status of the script reaches the caller unchanged (see "The exit statuses").
+
+`entry_run` is `entry_prepare` (steps 2 and 3, and the context below), then `entry_exec` (step 4).
+An entry point that does more than call one operation calls the two steps itself: `check.sh`
+runs the commit check between them, and joins the two results (see "`check`").
 
 The script gets its context in the environment:
 
@@ -223,6 +291,12 @@ against a copy of it, so the sample must pass each operation: it builds, and its
   | Key | Value |
   |---|---|
   | `TEST_SELECTOR` | One test selector, in the form of the Stack, that selects at least one test of the sample |
+  | `CHECK_RULE` | The rule ID that `check` reports for the seeded violation of `sample/violation/` |
+
+- **`sample/violation/`** holds the seeded violation: files in the layout of the sample
+  repository. The conformance test copies them over a second copy of the sample repository, runs
+  `build.sh`, and expects `check.sh` to exit `1` with a line that starts with `CHECK_RULE`. The
+  seeded files must build.
 
 ## Tests
 
@@ -236,13 +310,20 @@ asserts its exit status and its output.
   origin, and writes a project folder for it. Through the entry points it asserts: `build.sh`
   exits `0` and ends with `build: passed`; `test.sh` exits `0` and its total line shows one
   test or more; `test.sh` with `TEST_SELECTOR` of the sample exits `0` and its total line shows
-  one test or more. A Stack is complete when the conformance test passes.
+  one test or more; `check.sh` before `build.sh` exits `3` and names `build.sh`; `check.sh` after
+  `build.sh` exits `0` and ends with `check: passed`; `check.sh` on the seeded violation exits
+  `1` with a line that starts with `CHECK_RULE`. A Stack is complete when the conformance test
+  passes.
 - **The dispatch test,** `kit/scripts/test-dispatch.sh`, writes stub Stacks in a temp folder and
-  tests the dispatch through `build.sh` and `test.sh`: the exit statuses, the `STACK` errors,
+  tests the dispatch through `build.sh`, `test.sh` and `check.sh`: the exit statuses, the join of
+  the commit check and the Stack check, the `STACK` errors,
   the key errors, the manifest errors, the selectors that reach the Stack, and the context and
   the helpers that a Stack script gets (the total line of `stack_test_result` among them). It needs no JDK,
   and it names no real Stack. `MS_KIT_STACKS_DIR` moves the Stack folder for the kit tests only,
   as `MS_KIT_PROJECTS_DIR` moves the projects folder. It is not a user setting.
+- **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core
+  (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack. It
+  needs git and no JDK.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points.
 
@@ -253,6 +334,7 @@ root of the harness:
 
 ```bash
 bash kit/scripts/test-dispatch.sh
+bash kit/scripts/test-check.sh
 bash stacks/test-conformance.sh
 for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 ```

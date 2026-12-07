@@ -28,9 +28,12 @@ What you get:
 ```
 ai-dev-harness/
   AGENTS.md  CLAUDE.md  README.md
-  kit/                   shared scripts, workflow, acceptance-test conventions, the example
-                         project (examples/projects/sample-service/) and the ArchUnit runner
-  standards/             GUIDELINES.md (routing table), guidelines/, build-check configs
+  kit/                   shared scripts, workflow, acceptance-test conventions and the example
+                         project (examples/projects/sample-service/)
+  standards/             GUIDELINES.md (routing table), guidelines/, the values of the commit
+                         check
+  stacks/                the Stack contract (CONTRACT.md) and one folder for each Stack, with its
+                         scripts, its check tools and their values
   hooks/                 standards-gate.sh and its test
   docs/agents/           issue tracker, triage labels, domain docs
   docs/adr/              decisions of the harness itself
@@ -75,10 +78,10 @@ Do not use a GitHub fork: a fork of a public repository cannot be private.
 | Tool | Needed by |
 |---|---|
 | bash 3.2+ with `find`, `grep`, `sed`, `awk` | every script |
-| git | `kit/scripts/check.sh` (the commit check), the `new-project` skill |
+| git | `kit/scripts/check.sh` (the commit check, and the changed files for the check of a Stack), the `new-project` skill |
 | python3 | `hooks/standards-gate.sh` (the standards gate) |
-| JDK 21 or later | `kit/scripts/check.sh` (the ArchUnit runner); `build.sh` and `test.sh` (the JDK that `TOOLCHAIN` of the Stack pins); `run-local.sh` pins JDK 21 |
-| Maven | `kit/scripts/check.sh` (builds `kit/checks/`), `build.sh`, `test.sh`, `run-local.sh` |
+| JDK 21 or later | `build.sh`, `test.sh` and `check.sh` (the JDK that `TOOLCHAIN` of the Stack pins); `run-local.sh` pins JDK 21 |
+| Maven | `build.sh` (also builds the check tools of the Stack), `test.sh`, `run-local.sh` |
 | [hurl](https://hurl.dev) 8.x | `kit/scripts/run-suite.sh` (the acceptance suites) |
 | lsof | `kit/scripts/run-local.sh` (the port check; skipped when absent) |
 | [Claude Code](https://claude.com/claude-code) | runs the standards gate hooks |
@@ -117,8 +120,8 @@ for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 
 The conformance test and the tests of each Stack build the sample repository of each Stack.
 They need the toolchain of each Stack (`TOOLCHAIN` in `stacks/<stack>/manifest.env`), and
-their first run downloads the dependencies of the samples. The first run of
-`kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its dependencies.
+their first run downloads the dependencies of the samples and of the check tools of each Stack.
+`kit/scripts/test-check.sh` needs only git.
 
 ### 6. Add your first service
 

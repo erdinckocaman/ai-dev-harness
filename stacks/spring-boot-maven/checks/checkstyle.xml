@@ -5,8 +5,9 @@
 <!--
   The Checkstyle rules of the standards. Each module's id is the rule ID of the guideline it
   checks (standards/guidelines/*.md), so a finding names the rule: "... [JAVA-1]".
-  kit/scripts/check.sh runs it on src/main/java and src/test/java of every module of the
-  service repository. Change a limit here; it is the only place that holds it.
+  The check of this Stack (../scripts/check.sh) runs it on src/main/java and src/test/java of
+  every module of the service repository. Change a limit here; it is the only place that holds
+  it.
 -->
 <module name="Checker">
   <property name="charset" value="UTF-8"/>

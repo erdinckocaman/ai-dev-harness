@@ -42,7 +42,7 @@ The `new-project` skill writes it from the source repository when it creates the
 
 | Key | Value | Read by |
 |---|---|---|
-| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh` and `test.sh` call the operation of the Stack |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh` and `check.sh` call the operation of the Stack |
 | `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
 | `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | `run-local.sh` messages |
 | `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: port check and `--stop` |
@@ -50,8 +50,8 @@ The `new-project` skill writes it from the source repository when it creates the
 | `MAIN_CLASS` | Simple name of the `@SpringBootApplication` class | `run-local.sh --stop`: tells the service's JVM from another port holder |
 | `HELM_CHART` | The directory under `k8s/helm/` | No script. It records the chart whose `appVersion` `set-version.sh` rewrites |
 | `ROOT_ARTIFACT_ID` | `artifactId` of the root `pom.xml` | `set-version.sh`: finds the root version |
-| `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD` |
-| `FILE_HEADER` | Optional. A file with the lines that every Java source must start with; a relative path is relative to the project folder | `check.sh`: the file header check. Without the key, the check is off |
+| `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD`; the check of a Stack lists the changed files since it |
+| `FILE_HEADER` | Optional. A file with the lines that every Java source must start with; a relative path is relative to the project folder | `check.sh`: the file header check of the Stack check. Without the key, the check is off |
 
 ## `build.sh` — build a service
 
@@ -213,69 +213,61 @@ scripts/set-version.sh --project orders-service bump major      # 1.2.5 -> 2.0.0
 
 ---
 
-## `check.sh` — run the mechanical checks of the standards
+## `check.sh` — check a service against the mechanical rules
 
-Runs the checks of every rule with a tool tag (`../../standards/GUIDELINES.md`, "How to read a
-rule") against the source repository, from the workspace. The service's `pom.xml` does not
-change (`../../docs/adr/0005-build-checks-run-from-the-harness.md`).
+The neutral entry point of the operation `check` (`../../stacks/CONTRACT.md`, "`check`"). It
+runs the commit check of the harness core first, then the check of the service's Stack (`STACK`
+in `service.env`). It runs both, also when the first one finds a violation, and then reports.
+The checks run from the workspace: the service's build files do not change
+(`../../docs/adr/0005-build-checks-run-from-the-harness.md`).
 
 ```bash
+scripts/build.sh --project orders-service
 scripts/check.sh --project orders-service
 ```
 
-Compile the service first (`mvn compile`): the ArchUnit rules read the compiled classes. Every
-finding is one line that starts with the rule ID, so you can look the rule up in the guideline:
+**Run `build.sh` first: `check` never builds.** With no build output, or with stale build
+output, the Stack check could not run, and the output names `build.sh`. Every finding is one
+line that starts with the rule ID, so you can look the rule up in the guideline:
 
 ```
-JAVA-1  src/main/java/com/example/orders/service/OrderService.java:14: Line is longer than 120 characters (found 144).
-STRUCT-2  layer domain may not use layer service (may use: domain): Method <...OrderNames.nameOf(...)> calls method <...OrderService.find(...)> in (OrderNames.java:8)
 CORE-11  fdd107f "Added a property file": not <type>(<scope>): <subject>, type one of feat|fix|...
+STRUCT-2  layer domain may not use layer service (may use: domain): Method <...OrderNames.nameOf(...)> calls method <...OrderService.find(...)> in (OrderNames.java:8)
 ```
+
+The last line is the result line: `check: passed`, `check: failed: violations: <checks>[; could
+not run: <checks>]` or `check: could not run: <checks>`.
 
 | Check | What it reads | Rules | Values in |
 |---|---|---|---|
-| Checkstyle | `src/main/java` and `src/test/java` of every module (`target/` is skipped) | `checkstyle` tag: JAVA-1 to JAVA-13, ERR-3, TEST-8 to TEST-10 (test sources only) | `standards/checks/checkstyle.xml` |
-| ArchUnit | `target/classes` of every module that has `src/main/java` | `archunit` tag: STRUCT-1 to STRUCT-4, JAVA-16, JAVA-21, REST-4, REST-10, ERR-1, ERR-7, ERR-14, TIME-1, TIME-4, TIME-6, DB-21 | `standards/checks/architecture.properties` (layers, allowed uses, annotation placement, the layers that STRUCT-3, ERR-7 and DB-21 name) |
-| Commit check | The commits `origin/<DEFAULT_BRANCH>..HEAD`; the files that differ from the merge base in the working tree, untracked files included | `commit-check` tag: CORE-11 to CORE-14, DB-11, DB-12 | `standards/checks/commit-check.conf` |
-| File header | Every Java source; only when `service.env` sets `FILE_HEADER` | — (opt-in per project) | The `FILE_HEADER` file |
+| Commit check (the harness core) | The commits `origin/<DEFAULT_BRANCH>..HEAD`; the files that differ from the merge base in the working tree, untracked files included | `commit-check` tag: CORE-11 to CORE-14 | `standards/checks/commit-check.conf` |
+| Stack check | What the Stack states: `stacks/<stack>/` | The rules of the Stack that a tool checks | The Stack folder |
 
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
 | `--repo <path>` | `SOURCE_REPO` | Source repo path |
 
-Exit status: `0` no violation, `1` a violation, `2` usage error, `3` a check could not run. The
-script runs every check, then reports. A check that cannot run is reported by name with the
-reason, and never counts as passed: no `java`, java older than 21, no `mvn` when `kit/checks/`
-needs a build, no `target/classes`, a main source newer than its class file (stale classes), no
-`origin/<DEFAULT_BRANCH>` (run `git fetch origin`), or no `@SpringBootApplication` class (the
-base package of the layers is its package).
+Exit status: `0` no violation, `1` a violation, `2` usage error, `3` a check could not run. A
+violation in either check is exit `1`, also when the other check could not run. A check that
+cannot run is reported by name with the reason, and never counts as passed: for example no
+`origin/<DEFAULT_BRANCH>` (run `git fetch origin`), a missing tool, or no build output.
 
-- **The values live in `standards/checks/`.** A limit, a pattern or a layer is in one file;
-  change it there, not in the script. A rule change also changes the guideline text in
-  `standards/guidelines/` (`../../standards/GUIDELINES.md`, "Changing the standards").
-- **The tool versions live in `kit/checks/pom.xml`.** `kit/checks/` is a Maven module of the
-  workspace: the ArchUnit rules (`dev.aidevharness.checks`) and the classpath of both tools.
-  The first run, and the first run after a change in the module, builds it with Maven (the
-  dependencies are downloaded once); the build goes to `kit/checks/target/`, which git ignores.
-- **Why the Checkstyle CLI, and not the Maven plugin.** `mvn checkstyle:check` on the service
-  would run inside the service's build: it merges with a plugin configuration that the service
-  may already have, and it uses the plugin's default Checkstyle version, which is too old for
-  current Java syntax. The CLI on the module's classpath runs a pinned Checkstyle, on exactly
-  the source folders it is given, without the service's build.
-- **The working tree counts.** The conflict-marker and migration checks read the files as they
-  are now, so you can run `check.sh` before you commit. The message checks read the commits.
+- **The commit values live in `standards/checks/commit-check.conf`.** A limit or a pattern is in
+  one file; change it there, not in the script. A rule change also changes the guideline text
+  in `standards/guidelines/` (`../../standards/GUIDELINES.md`, "Changing the standards"). The
+  values of a Stack check live in its Stack folder.
+- **The working tree counts.** The conflict-marker check reads the files as they are now, so you
+  can run `check.sh` before you commit. The message checks read the commits.
 - **Exempt commits.** A merge commit (two parents), a header that starts with `Revert "`, and a
   header that starts with `fixup!`, `squash!` or `WIP` (`FIXUP_HEADER`) are exempt from CORE-11
   to CORE-13. The squash merge removes them.
-- **The file header is opt-in.** The standards have no header rule, because a header
-  text belongs to an organization. Put the header lines in a file (for example
-  `projects/<name>/file-header.txt`) and set `FILE_HEADER=file-header.txt`. The check compares
-  the first lines of each Java source with the file, character for character.
-- **The test.** `scripts/test-check.sh` builds a small Spring-Boot-shaped repository in a temp
-  folder (compiled with `javac` against annotation stubs), seeds one violation per case, and
-  asserts the exit status and the rule ID. It takes about 20 seconds after the first build of
-  `kit/checks/`.
+- **The changed files come from the kit.** `lib/changes.sh` lists the commits and the files that
+  the branch changes. The commit check and the check of each Stack use it, so the git logic is
+  in one place.
+- **The tests.** `scripts/test-check.sh` tests the commit check and `lib/changes.sh` with a stub
+  Stack (git only, no JDK). `scripts/test-dispatch.sh` tests the join of the two checks. The
+  rules of a Stack are tested in `stacks/<stack>/tests/`.
 
 ---
 

@@ -37,7 +37,7 @@ repository. Every coding session is bookended by it:
    |---|---|---|
    | Modules, build/run commands, package conventions | Refresh the project's `CODEBASE.md` | `regenerating-codebase.md` |
    | An HTTP endpoint (method, path, params, headers, body, status/response contract) | Update the project's `acceptance-tests/suites/*.hurl` (+ `environments/` if the contract changed) and re-run it with `scripts/run-suite.sh`. If the change adds an entry for a **new** endpoint, or rewrites an entry because the contract changed, set that block's `# @requires <version> skip=<var>` to the version in `pom.xml` you are developing — and add the matching `<var>=false` default to `environments/common.env`. | `acceptance-tests/README.md` §"Gating" |
-   | Any source file | Compile the service, then run `scripts/check.sh --project <name>`. Fix every finding until it exits `0`. Then review the **whole of every file you touched** against the guidelines step 2 routed you to. | `scripts/README.md` §"`check.sh`" |
+   | Any source file | Run `scripts/build.sh --project <name>`, then `scripts/check.sh --project <name>` (`check` never builds). Fix every finding until it exits `0`. Then review the **whole of every file you touched** against the guidelines step 2 routed you to. | `scripts/README.md` §"`check.sh`" |
 
    None of these are enforced at build time: the service's own build and CI do not run
    `check.sh`. A whole-file review matters because a violation that the diff leaves untouched —

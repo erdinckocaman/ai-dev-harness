@@ -63,8 +63,10 @@ not replace the other file.
   source root, migration folder), it also gets a row in `gate-routes.txt`
   (`docs/adr/0003-gate-path-certain-rules-only.md`).
 - A rule with a tool tag gets its check in the same change. A rule that has no check yet is
-  tagged `review` until it has one. The values of the checks (limits, patterns, the layer
-  model) live in `checks/`; run `kit/scripts/test-check.sh` after a change there.
+  tagged `review` until it has one. The values of the commit check live in `checks/`; run
+  `kit/scripts/test-check.sh` after a change there. The values of the checks of a Stack (limits,
+  patterns, the layer model) live in the `checks/` folder of the Stack; run the tests in
+  `stacks/<stack>/tests/` after a change there.
 - A service that must deviate from a rule records the deviation as an ADR in
   `projects/<name>/docs/adr/`, with the rule ID.
 - Run `bash standards/test-check-routes.sh` after every change in `standards/`. It fails when a
