@@ -42,7 +42,7 @@ for business logic, refactoring, and code review.
 | Path | What it is |
 |---|---|
 | `kit/` | The shared kit: `WORKFLOW.md`, `scripts/` (`build`, `run-local`, `mvn-test`, `set-version`, `run-suite`, `check`), `checks/` (the Maven module behind `check.sh`: the ArchUnit rules and the tool versions), hurl conventions in `acceptance-tests/`, and a complete example project in `examples/projects/sample-service/` |
-| `stacks/` | One folder per Stack, the kind of service that the kit can build, test and check: its manifest and its operation scripts. `stacks/CONTRACT.md` states the contract. The key `STACK` in `service.env` names the Stack of a service |
+| `stacks/` | One folder per Stack, the kind of service that the kit can build, test and check: its manifest, its operation scripts, its sample repository and its tests. `stacks/CONTRACT.md` states the contract; `stacks/test-conformance.sh` tests each Stack against it. The key `STACK` in `service.env` names the Stack of a service |
 | `projects/<name>/` | One folder per service: `AGENTS.md`, `CLAUDE.md`, `service.env`, `CODEBASE.md`, `GLOSSARY.md`, `docs/adr/`, `acceptance-tests/`, `.scratch/`. The `new-project` skill creates it from a cloned repository |
 | `standards/` | The coding standards: `GUIDELINES.md` (the routing table), `guidelines/*.md` (the rules), `gate-routes.txt` (the routes that the standards gate enforces, as data), `check-routes.sh` with its test, and `checks/` (the values of the build checks: Checkstyle configuration, layer model, commit-check limits) |
 | `docs/agents/` | How the skills use this workspace: the issue tracker, the triage labels, the domain docs |
@@ -63,7 +63,7 @@ for business logic, refactoring, and code review.
 | The coding standards: which guideline a task needs, and the rule IDs | `standards/GUIDELINES.md` |
 | Adding or changing a guideline or a gate route | `standards/GUIDELINES.md`, section "Changing the standards"; then run `bash standards/test-check-routes.sh` |
 | Script usage and the `service.env` keys | `kit/scripts/README.md` |
-| The Stack contract: the Stack folder, the manifest, the exit statuses, how an entry point calls an operation | `stacks/CONTRACT.md`; after a change of the dispatch run `bash kit/scripts/test-dispatch.sh` |
+| The Stack contract: the Stack folder, the manifest, the operations, the toolchain, the sample repository, how an entry point calls an operation | `stacks/CONTRACT.md`; after a change of the dispatch run `bash kit/scripts/test-dispatch.sh`; after a change of a Stack run `bash stacks/test-conformance.sh` and the tests in `stacks/<stack>/tests/` |
 | Running the build checks (Checkstyle, ArchUnit, commit check) or changing a limit they enforce | `kit/scripts/README.md`, section "`check.sh`"; the values are in `standards/checks/`; run `kit/scripts/test-check.sh` after a change |
 | Running and gating hurl suites | `kit/acceptance-tests/README.md` |
 | The shape of a project folder | `kit/examples/projects/sample-service/` |

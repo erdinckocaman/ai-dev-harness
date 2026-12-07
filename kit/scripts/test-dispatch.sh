@@ -49,6 +49,12 @@ echo "stub build: lib=$MS_KIT_LIB_DIR"
 echo "stub build: STUB_KEY=$MS_KIT_SVC_STUB_KEY"
 echo "stub build: DEFAULT_BRANCH=$MS_KIT_SVC_DEFAULT_BRANCH"
 echo "stub build: leftover=${MS_KIT_SVC_LEFTOVER-unset}"
+echo "stub build: toolchain=$MS_KIT_TOOLCHAIN"
+source "$MS_KIT_LIB_DIR/stack.sh"
+echo "stub build: pin=$(stack_pin stubtool)"
+stack_meets_pin "1.4.2" "$(stack_pin stubtool)" && echo "stub build: 1.4.2 meets the pin"
+stack_meets_pin "14" "$(stack_pin stubtool)" || echo "stub build: 14 misses the pin"
+stack_pin nothing || echo "stub build: no pin for nothing"
 exit "${STUB_EXIT:-0}"
 EOF
 chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/build.sh"
@@ -110,6 +116,12 @@ expect "build.sh calls the build script of the Stack" 0 "stub build: args=" \
 expect "the Stack script runs in the source repository" 0 "stub build: cwd=$tmp/repo"
 expect "the parser accepts a common key and a key of the Stack" 0 \
   "stub build: STUB_KEY=a value" "stub build: DEFAULT_BRANCH=main"
+
+expect "the Stack gets TOOLCHAIN of its manifest" 0 "stub build: toolchain=stubtool:1"
+expect "stack_pin of the kit reads the pin of a tool" 0 "stub build: pin=1" \
+  "stub build: no pin for nothing"
+expect "stack_meets_pin matches the pin at a dot" 0 "stub build: 1.4.2 meets the pin" \
+  "stub build: 14 misses the pin"
 
 out="$(MS_KIT_SVC_LEFTOVER=stale "$build" --project good 2>&1)"; got=$?
 expect "a MS_KIT_SVC_ variable of the caller never reaches the Stack" 0 "stub build: leftover=unset"

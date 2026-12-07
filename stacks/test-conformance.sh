@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# The conformance test of the Stack contract (CONTRACT.md, "The conformance test").
+#
+# It finds each Stack by its folder in stacks/ and names no Stack. For each Stack it checks the
+# manifest, then makes a copy of the sample repository of the Stack in a temp folder, with a git
+# history and an origin, and a project folder for it. It then runs each operation through its
+# neutral entry point in kit/scripts/, never a script in a Stack folder, and asserts the exit
+# status and the output. One operation is one block in run_operations.
+#
+# Usage: bash stacks/test-conformance.sh
+# Needs git and the toolchain of each Stack (TOOLCHAIN in its manifest). The first build of a
+# sample can download its dependencies.
+set -u
+here="$(cd "$(dirname "$0")" && pwd -P)"
+kit="$(cd "$here/../kit/scripts" && pwd -P)"
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$tmp"' EXIT
+pass=0 fail=0
+export MS_KIT_PROJECTS_DIR="$tmp/projects"
+mkdir -p "$MS_KIT_PROJECTS_DIR"
+# The Stack folders of the harness, never a test folder of the caller.
+unset MS_KIT_STACKS_DIR
+
+# The contract version of the harness core.
+core_version="$(bash -c '. "$1" && printf "%s" "$MS_KIT_CONTRACT_VERSION"' _ "$kit/lib/service-env.sh")"
+# The keys of a manifest, each one mandatory, and the optional operations.
+manifest_keys="CONTRACT_VERSION OPTIONAL_OPERATIONS SERVICE_ENV_KEYS TOOLCHAIN"
+optional_operations="start stop"
+
+# --- Assertions -------------------------------------------------------------------------------
+
+out="" got=0
+
+# ok <case> / not_ok <case> <reason> — records one result.
+ok() { pass=$((pass + 1)); }
+not_ok() {
+  fail=$((fail + 1))
+  printf 'FAIL %s: %s\n\n' "$1" "$2"
+}
+
+# entry <entry point> <stack> <args...> — runs kit/scripts/<entry point> for the project of the
+# Stack; the output in $out, the exit status in $got.
+entry() {
+  local script="$1" stack="$2"
+  shift 2
+  out="$("$kit/$script" --project "$stack" "$@" 2>&1)"; got=$?
+}
+
+# expect <case> <exit> <text>... — the last run exited <exit> and its output holds each text.
+expect() {
+  local name="$1" want="$2" text missing=""
+  shift 2
+  for text in "$@"; do
+    printf '%s\n' "$out" | grep -qF -- "$text" || missing="$missing \"$text\""
+  done
+  if [ "$got" -eq "$want" ] && [ -z "$missing" ]; then
+    ok "$name"
+  else
+    not_ok "$name" "want exit $want$([ -n "$missing" ] && printf ' with%s' "$missing"); got exit $got
+$out"
+  fi
+}
+
+# expect_last <case> <line> — the last line of the output of the last run is <line>.
+expect_last() {
+  local last
+  last="$(printf '%s\n' "$out" | tail -n 1)"
+  if [ "$last" = "$2" ]; then
+    ok "$1"
+  else
+    not_ok "$1" "want the last line '$2'; got '$last'"
+  fi
+}
+
+# --- The manifest -----------------------------------------------------------------------------
+
+# manifest_value <file> <key> — prints the trimmed value of the last KEY= line; parsed, never
+# sourced.
+manifest_value() {
+  awk -v want="$2" '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      line = $0; sub(/\r$/, "", line)
+      key = line; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
+      if (key != want) next
+      value = line; sub(/^[^=]*=/, "", value)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+      found = value
+    }
+    END { printf "%s", found }
+  ' "$1"
+}
+
+# check_manifest <stack> — the four keys and no other; the optional operations match the scripts
+# that exist; the contract version is the version of the core.
+check_manifest() {
+  local stack="$1" file="$here/$1/manifest.env" key keys listed op
+  if [ ! -f "$file" ]; then
+    not_ok "$stack: the manifest exists" "no $file"
+    return
+  fi
+  keys="$(sed -n 's/^[[:space:]]*\([A-Za-z0-9_]*\)[[:space:]]*=.*/\1/p' "$file" | sort -u | tr '\n' ' ')"
+  for key in $manifest_keys; do
+    case " $keys " in
+      *" $key "*) ok "$stack: the manifest has $key" ;;
+      *) not_ok "$stack: the manifest has $key" "no $key line in $file" ;;
+    esac
+  done
+  for key in $keys; do
+    case " $manifest_keys " in
+      *" $key "*) ;;
+      *) not_ok "$stack: the manifest has only the four keys" "unknown key $key in $file" ;;
+    esac
+  done
+
+  listed=" $(manifest_value "$file" OPTIONAL_OPERATIONS) "
+  for op in $optional_operations; do
+    case "$listed" in
+      *" $op "*)
+        if [ -x "$here/$stack/scripts/$op.sh" ]; then
+          ok "$stack: the listed operation $op has its script"
+        else
+          not_ok "$stack: the listed operation $op has its script" \
+            "OPTIONAL_OPERATIONS lists $op, but scripts/$op.sh is missing or not executable"
+        fi
+        ;;
+      *)
+        if [ -e "$here/$stack/scripts/$op.sh" ]; then
+          not_ok "$stack: a script of an optional operation is listed" \
+            "scripts/$op.sh exists, but OPTIONAL_OPERATIONS does not list $op"
+        else
+          ok "$stack: the unlisted operation $op has no script"
+        fi
+        ;;
+    esac
+  done
+
+  if [ "$(manifest_value "$file" CONTRACT_VERSION)" = "$core_version" ]; then
+    ok "$stack: the contract version is the version of the core"
+  else
+    not_ok "$stack: the contract version is the version of the core" \
+      "CONTRACT_VERSION=$(manifest_value "$file" CONTRACT_VERSION), the core is $core_version"
+  fi
+}
+
+# --- The sample repository --------------------------------------------------------------------
+
+# git_as_test <args...> — git with a fixed author and no hook or signature of the caller.
+git_as_test() {
+  git -c user.name=conformance -c user.email=conformance@example.com -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@"
+}
+
+# sample_copy <stack> — copies sample/repo of the Stack into a temp folder, commits it, pushes it
+# to a bare origin, and writes the project folder projects/<stack>/ with the sample service.env
+# of the Stack and the common values of the copy. Returns 1 when the Stack has no sample.
+sample_copy() {
+  local stack="$1" sample="$here/$1/sample" repo="$tmp/$1/repo" origin="$tmp/$1/origin.git"
+  if [ ! -d "$sample/repo" ] || [ ! -f "$sample/service.env" ]; then
+    not_ok "$stack: the sample repository exists" "no $sample/repo or no $sample/service.env"
+    return 1
+  fi
+  mkdir -p "$tmp/$stack" "$MS_KIT_PROJECTS_DIR/$stack"
+  cp -R "$sample/repo" "$repo"
+  git_as_test init -q -b main "$repo" \
+    && git_as_test -C "$repo" add -A \
+    && git_as_test -C "$repo" commit -q -m "chore: add the sample service" \
+    && git_as_test init -q --bare "$origin" \
+    && git_as_test -C "$repo" remote add origin "$origin" \
+    && git_as_test -C "$repo" push -q origin main \
+    || { not_ok "$stack: the copy of the sample repository" "git failed"; return 1; }
+  {
+    grep -vE '^[[:space:]]*(STACK|SOURCE_REPO|DEFAULT_BRANCH)[[:space:]]*=' "$sample/service.env"
+    printf 'STACK=%s\nSOURCE_REPO=%s\nDEFAULT_BRANCH=main\n' "$stack" "$repo"
+  } > "$MS_KIT_PROJECTS_DIR/$stack/service.env"
+  ok "$stack: the copy of the sample repository"
+}
+
+# --- The operations ---------------------------------------------------------------------------
+
+# run_operations <stack> — one block for each operation, through its neutral entry point.
+run_operations() {
+  local stack="$1"
+
+  # build
+  entry build.sh "$stack"
+  expect "$stack: build.sh exits 0 for the sample repository" 0
+  expect_last "$stack: build.sh ends with its result line" "build: passed"
+}
+
+# --- Each Stack -------------------------------------------------------------------------------
+
+stacks=0
+for dir in "$here"/*/; do
+  [ -d "$dir" ] || continue
+  stack="$(basename "$dir")"
+  stacks=$((stacks + 1))
+  echo "== $stack"
+  check_manifest "$stack"
+  sample_copy "$stack" || continue
+  run_operations "$stack"
+done
+if [ "$stacks" -eq 0 ]; then
+  not_ok "the conformance test finds a Stack" "no Stack folder in $here"
+fi
+
+printf '%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

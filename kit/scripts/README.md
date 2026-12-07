@@ -68,9 +68,13 @@ scripts/build.sh --project orders-service
 | `--project <name>` | the project of the working directory | The service project |
 | `--repo <path>` | `SOURCE_REPO` | Source repo path |
 
-Exit status: `0` built, `1` the build failed, `2` usage error, `3` could not run. The exit
-status of the Stack script reaches the caller unchanged. The test,
-`scripts/test-dispatch.sh`, runs `build.sh` against stub Stacks in a temp folder.
+Exit status: `0` built, `1` the build failed, `2` usage error, `3` could not run (for example a
+missing tool, or a tool that does not meet the pin of `TOOLCHAIN` in the manifest). The exit
+status of the Stack script reaches the caller unchanged. The last line of the output is the
+result line, `build: passed`, `build: failed: <reason>` or `build: could not run: <reason>`.
+
+The tests: `scripts/test-dispatch.sh` runs `build.sh` against stub Stacks in a temp folder;
+`../../stacks/test-conformance.sh` runs it against the sample repository of each Stack.
 
 ---
 

@@ -111,9 +111,13 @@ bash standards/test-check-routes.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
 bash kit/scripts/test-check.sh
 bash kit/scripts/test-dispatch.sh
+bash stacks/test-conformance.sh
+for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 ```
 
-The first run of `kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its
+The conformance test and the tests of each Stack build the sample repository of each Stack.
+They need the toolchain of each Stack (`TOOLCHAIN` in `stacks/<stack>/manifest.env`), and
+their first run downloads the dependencies of the samples. The first run of `kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its
 dependencies.
 
 ### 6. Add your first service

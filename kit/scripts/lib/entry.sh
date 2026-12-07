@@ -14,7 +14,8 @@
 #   MS_KIT_REPO          the source repository: --repo, else SOURCE_REPO (absolute)
 #   MS_KIT_PROJECT       the project name; MS_KIT_PROJECT_DIR its folder
 #   MS_KIT_STACK         the Stack name; MS_KIT_STACK_DIR its folder
-#   MS_KIT_LIB_DIR       kit/scripts/lib, the helpers of the kit
+#   MS_KIT_LIB_DIR       kit/scripts/lib, the helpers of the kit (lib/stack.sh for a Stack)
+#   MS_KIT_TOOLCHAIN     TOOLCHAIN of the manifest of the Stack
 #   MS_KIT_SVC_<KEY>     the value of each common key and each Stack key of service.env
 #
 # Exit status: the status of the Stack script when it is 0, 1, 2 or 3. Any other status of
@@ -98,7 +99,8 @@ entry_run() {
     unset "$var"
   done
   export MS_KIT_REPO="$repo" MS_KIT_PROJECT="$project_name" MS_KIT_PROJECT_DIR="$project_dir" \
-    MS_KIT_STACK="$stack_name" MS_KIT_STACK_DIR="$stack_dir" MS_KIT_LIB_DIR="$MS_KIT_SCRIPTS_DIR/lib"
+    MS_KIT_STACK="$stack_name" MS_KIT_STACK_DIR="$stack_dir" MS_KIT_LIB_DIR="$MS_KIT_SCRIPTS_DIR/lib" \
+    MS_KIT_TOOLCHAIN="$stack_toolchain"
   for key in $SERVICE_ENV_COMMON_KEYS $stack_keys; do
     var="$(service_env_var "$key")"
     export "MS_KIT_SVC_$key=${!var}"
