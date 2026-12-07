@@ -113,8 +113,9 @@ not in the list.
 - **The list is complete.** The Linux job of the CI runs in a container that holds only the
   tools of the harness core and the tools of `TOOLCHAIN` (see "Tests"). An operation that
   needs a tool outside the list fails there.
-- **Where a Stack finds a tool** is its own decision, the same on Linux and macOS. Its documents
-  state the order of the lookup.
+- **Where a Stack finds a tool** is its own decision. The order of the lookup is the same on
+  Linux and macOS; a system can only add a last step. The header of the Stack scripts states
+  the order.
 
 ## The helpers of the kit
 

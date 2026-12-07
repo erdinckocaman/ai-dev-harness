@@ -117,8 +117,8 @@ for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 
 The conformance test and the tests of each Stack build the sample repository of each Stack.
 They need the toolchain of each Stack (`TOOLCHAIN` in `stacks/<stack>/manifest.env`), and
-their first run downloads the dependencies of the samples. The first run of `kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its
-dependencies.
+their first run downloads the dependencies of the samples. The first run of
+`kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its dependencies.
 
 ### 6. Add your first service
 

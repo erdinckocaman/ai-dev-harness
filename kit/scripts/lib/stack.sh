@@ -16,8 +16,10 @@
 # The entry point gives TOOLCHAIN in MS_KIT_TOOLCHAIN. Runs on bash 3.2.
 
 stack_pin() {
-  local entry
-  for entry in ${MS_KIT_TOOLCHAIN:-}; do
+  local entry entries=()
+  # read -a splits at spaces and never expands a glob.
+  read -r -a entries <<< "${MS_KIT_TOOLCHAIN:-}"
+  for entry in ${entries[@]+"${entries[@]}"}; do
     case "$entry" in
       "$1":*)
         printf '%s\n' "${entry#*:}"
