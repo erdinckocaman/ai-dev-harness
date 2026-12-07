@@ -200,6 +200,7 @@ new_case() {
   mkdir -p "$tmp/cases" "$MS_KIT_PROJECTS_DIR/$1"
   cp -Rp "$tpl" "$repo"
   {
+    echo "STACK=spring-boot-maven"
     echo "SOURCE_REPO=$repo"
     echo "DEFAULT_BRANCH=main"
     [ -z "${2:-}" ] || echo "$2"

@@ -110,6 +110,7 @@ bash scripts/test-check-skills.sh
 bash standards/test-check-routes.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
 bash kit/scripts/test-check.sh
+bash kit/scripts/test-dispatch.sh
 ```
 
 The first run of `kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its

@@ -127,7 +127,7 @@ resolve_port() {
   if [[ -z "$p" && -f "$ENV_FILE" ]]; then
     p=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?SERVER_PORT=["'"'"']?([0-9]+).*/\2/p' "$ENV_FILE" | head -1)
   fi
-  echo "${p:-$svc_port}"
+  echo "${p:-$svc_service_port}"
 }
 
 wait_for_free_port() {
@@ -157,7 +157,7 @@ stop_service() {
   # Refuse to kill an unrelated process that happens to hold the port.
   for pid in $listeners; do
     if ! is_service_process "$pid"; then
-      echo "error: PID $pid holds port $port but is not the $svc_name service — refusing to kill it." >&2
+      echo "error: PID $pid holds port $port but is not the $svc_service_name service — refusing to kill it." >&2
       describe_pids "$pid" >&2
       return 1
     fi
@@ -165,7 +165,7 @@ stop_service() {
   done
   pids=$(printf '%s' "$all_pids" | awk 'NF && !seen[$0]++')
 
-  echo "Stopping the $svc_name service on port $port:"
+  echo "Stopping the $svc_service_name service on port $port:"
   describe_pids "$pids"
 
   # shellcheck disable=SC2086 # deliberate word splitting: one kill for the whole chain
@@ -235,7 +235,7 @@ done < "$ENV_FILE"
 # ---------------------------------------------------------------------------
 # Runs after the env file is loaded so an env-supplied SERVER_PORT is honoured
 # (Spring relaxed binding maps it onto server.port, overriding application.yml).
-PORT="${SERVER_PORT:-$svc_port}"
+PORT="${SERVER_PORT:-$svc_service_port}"
 
 if command -v lsof >/dev/null 2>&1; then
   port_pids=$(port_listeners "$PORT")
@@ -265,7 +265,7 @@ mvn clean install -DskipTests -P "$PROFILE"
 # Spring context fails to refresh. Maven's exit code alone is therefore not a
 # reliable signal — the run output is scanned for Spring's failure banner too.
 echo "---"
-echo "Starting the $svc_name service (profiles: $PROFILE,local)..."
+echo "Starting the $svc_service_name service (profiles: $PROFILE,local)..."
 echo "---"
 
 RUN_LOG="$(mktemp -t run-local)"

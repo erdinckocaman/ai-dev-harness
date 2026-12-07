@@ -40,7 +40,7 @@ kit/
   README.md                  # this file
   WORKFLOW.md                # the agent workflow: two invariants and the workspace-first loop
   regenerating-codebase.md   # how an agent regenerates a project's CODEBASE.md
-  scripts/                   # run-local, mvn-test, set-version, run-suite, check (see scripts/README.md)
+  scripts/                   # build, run-local, mvn-test, set-version, run-suite, check (see scripts/README.md)
   checks/                    # the Maven module behind check.sh: ArchUnit rules, tool versions
   acceptance-tests/          # hurl conventions: running and gating, assertion house style
   examples/projects/sample-service/   # a complete service project to copy

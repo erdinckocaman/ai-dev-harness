@@ -1,55 +1,83 @@
-# service-env.sh — sourced by every kit script: find the service project and
-# load its service.env.
+# service-env.sh — sourced by every kit script: find the service project, load its service.env,
+# and read the manifest of the Stack that the service names.
 #
 # A script calls `load_service_env "<--project value or empty>" KEY...` after it
 # has parsed its arguments. The project is projects/<name>/ of the harness: the
 # --project value, or else the project whose folder holds the working directory.
-# MS_KIT_PROJECTS_DIR moves projects/ for the kit tests (kit/scripts/test-check.sh)
-# only; it is not a user setting, and the standards gate does not read it.
+# MS_KIT_PROJECTS_DIR moves projects/, and MS_KIT_STACKS_DIR moves stacks/, for the
+# kit tests (kit/scripts/test-check.sh, kit/scripts/test-dispatch.sh) only; they are
+# not user settings, and the standards gate does not read them.
 # Each KEY that follows must have a value in service.env.
 #
-# On return, project_name and project_dir are set, and each service.env key is
-# in a lowercase svc_ variable (SOURCE_REPO -> svc_repo, see service_env_var).
-# The lowercase names keep them apart from the uppercase keys that run-local.sh
+# The key set is closed. The common keys (STACK, SOURCE_REPO, DEFAULT_BRANCH) are read
+# by the harness core. The other keys belong to the Stack of the service: the
+# manifest of that Stack lists them in SERVICE_ENV_KEYS. STACK is mandatory, and its
+# value is the name of a folder in stacks/ (stacks/CONTRACT.md).
+#
+# On return, project_name and project_dir are set; stack_name, stack_dir and the
+# stack_ values of the manifest are set (see stack_manifest_load); and each
+# service.env key is in a lowercase svc_ variable (see service_env_var). The
+# lowercase names keep them apart from the uppercase keys that run-local.sh
 # exports from a developer env file.
 #
-# service.env is parsed, never sourced, and this file is its only parser: the
-# kit scripts, new-project.sh and the standards gate all read it here.
+# service.env and the manifest are parsed, never sourced, and this file is their
+# only parser: the kit scripts, new-project.sh and the standards gate all read
+# service.env here.
 #   - One KEY=value per line; blank lines and # comment lines are skipped.
 #   - Spaces around the key and around the value are dropped; no quotes.
 #   - A key may appear twice: the last line wins.
 #   - A value `~` or one that starts with `~/` starts at $HOME.
 #   - A relative SOURCE_REPO or FILE_HEADER is relative to the project folder
 #     (the folder of service.env); a trailing / of these paths is dropped.
-# load_service_env stops the script on an unknown key or a line that is not
-# KEY=value. service_env_get reads one key and skips such lines.
+# load_service_env stops the script with exit 2 on a missing or unknown STACK, an
+# unknown key, a key of another Stack, or a line that is not KEY=value. It stops
+# with exit 3 when the manifest of the Stack is missing or broken, or states
+# another contract version than MS_KIT_CONTRACT_VERSION. service_env_get reads one
+# key and skips such lines.
+
+# The version of the Stack contract that this harness core implements. The manifest
+# of each Stack states the version that the Stack fulfils in CONTRACT_VERSION.
+MS_KIT_CONTRACT_VERSION=1
 
 MS_KIT_SCRIPTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 MS_KIT_PROJECTS_DIR="${MS_KIT_PROJECTS_DIR:-$MS_KIT_SCRIPTS_DIR/../../projects}"
 if [ -d "$MS_KIT_PROJECTS_DIR" ]; then
   MS_KIT_PROJECTS_DIR="$(cd "$MS_KIT_PROJECTS_DIR" && pwd -P)"
 fi
-SERVICE_ENV_KEYS="SOURCE_REPO SERVICE_NAME SERVICE_PORT CONTAINER_MODULE MAIN_CLASS HELM_CHART ROOT_ARTIFACT_ID DEFAULT_BRANCH FILE_HEADER"
+MS_KIT_STACKS_DIR="${MS_KIT_STACKS_DIR:-$MS_KIT_SCRIPTS_DIR/../../stacks}"
+if [ -d "$MS_KIT_STACKS_DIR" ]; then
+  MS_KIT_STACKS_DIR="$(cd "$MS_KIT_STACKS_DIR" && pwd -P)"
+fi
+# The keys that the harness core reads, for a service of any Stack.
+SERVICE_ENV_COMMON_KEYS="STACK SOURCE_REPO DEFAULT_BRANCH"
+# The file name of the manifest in a Stack folder.
+STACK_MANIFEST=manifest.env
+# The keys of a manifest, each one mandatory.
+STACK_MANIFEST_KEYS="CONTRACT_VERSION OPTIONAL_OPERATIONS SERVICE_ENV_KEYS TOOLCHAIN"
+# The Stack keys of the loaded service: SERVICE_ENV_KEYS of its manifest.
+stack_keys=""
 
-# The svc_ variable that holds a service.env key; nothing for an unknown key.
+# The svc_ variable that holds a service.env key: svc_ and the key in lowercase
+# (STACK -> svc_stack, SERVICE_PORT -> svc_service_port), except SOURCE_REPO -> svc_repo.
 service_env_var() {
   case "$1" in
-    SOURCE_REPO)      echo svc_repo ;;
-    SERVICE_NAME)     echo svc_name ;;
-    SERVICE_PORT)     echo svc_port ;;
-    CONTAINER_MODULE) echo svc_container_module ;;
-    MAIN_CLASS)       echo svc_main_class ;;
-    HELM_CHART)       echo svc_helm_chart ;;
-    ROOT_ARTIFACT_ID) echo svc_root_artifact_id ;;
-    DEFAULT_BRANCH)   echo svc_default_branch ;;
-    FILE_HEADER)      echo svc_file_header ;;
+    SOURCE_REPO) echo svc_repo ;;
+    *) printf 'svc_%s\n' "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" ;;
   esac
 }
 
-# Sets every svc_ variable to the empty string.
+# in_list <word> <space-separated list>: true when the list holds the word.
+in_list() {
+  case " $2 " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+# Sets the svc_ variable of each common key and each loaded Stack key to the empty string.
 service_env_clear() {
   local key
-  for key in $SERVICE_ENV_KEYS; do
+  for key in $SERVICE_ENV_COMMON_KEYS $stack_keys; do
     printf -v "$(service_env_var "$key")" '%s' ""
   done
 }
@@ -119,8 +147,113 @@ service_env_get() {
   service_env_resolve "$(dirname "$file")" "$want" "$value"
 }
 
+# stack_folders: the Stack folders that exist, as "a, b", or "none".
+stack_folders() {
+  local dir list=""
+  for dir in "$MS_KIT_STACKS_DIR"/*/; do
+    [ -d "$dir" ] || continue
+    dir="${dir%/}"
+    list="$list, ${dir##*/}"
+  done
+  list="${list#, }"
+  printf '%s\n' "${list:-none}"
+}
+
+# stack_manifest_load <stack dir>: parses the manifest of the Stack; never sources it.
+# Sets stack_contract_version, stack_optional_operations, stack_keys and
+# stack_toolchain. Each list is one space-separated line. Returns 1, with the reason
+# on stderr, when the manifest is missing, has a line that is not KEY=value, an
+# unknown key or a missing key, or a value of the wrong form. It does not compare the
+# contract version: see stack_contract_check.
+stack_manifest_load() {
+  local dir="$1" file="$1/$STACK_MANIFEST" line rc key seen="" word
+  local key_re='^[A-Z][A-Z0-9_]*$' tool_re='^[A-Za-z0-9._-]+:[A-Za-z0-9._+-]+$'
+  stack_contract_version="" stack_optional_operations="" stack_keys="" stack_toolchain=""
+  [ -f "$file" ] || { echo "error: the Stack folder $dir has no manifest ($STACK_MANIFEST)" >&2; return 1; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    rc=0
+    service_env_split "$line" || rc=$?
+    case "$rc" in
+      1) continue ;;
+      2) echo "error: not a KEY=value line in $file: ${line%$'\r'}" >&2; return 1 ;;
+    esac
+    # A list is kept with single spaces. The words are not expanded: no glob, no command.
+    # shellcheck disable=SC2086
+    set -f; set -- $service_env_value; set +f
+    case "$service_env_key" in
+      CONTRACT_VERSION) stack_contract_version="$*" ;;
+      OPTIONAL_OPERATIONS) stack_optional_operations="$*" ;;
+      SERVICE_ENV_KEYS) stack_keys="$*" ;;
+      TOOLCHAIN) stack_toolchain="$*" ;;
+      *) echo "error: unknown key '$service_env_key' in $file (the keys: $STACK_MANIFEST_KEYS)" >&2; return 1 ;;
+    esac
+    in_list "$service_env_key" "$seen" || seen="$seen $service_env_key"
+  done < "$file"
+  for key in $STACK_MANIFEST_KEYS; do
+    in_list "$key" "$seen" || { echo "error: $file has no $key line" >&2; return 1; }
+  done
+  [ -n "$stack_contract_version" ] || { echo "error: $file has no value for CONTRACT_VERSION" >&2; return 1; }
+  case " $stack_optional_operations " in
+    "  "|" start stop "|" stop start ") ;;
+    *) echo "error: OPTIONAL_OPERATIONS in $file is '$stack_optional_operations': it is empty, or the pair 'start stop'" >&2; return 1 ;;
+  esac
+  for word in $stack_keys; do
+    [[ $word =~ $key_re ]] \
+      || { echo "error: '$word' in SERVICE_ENV_KEYS of $file is not a key (A-Z, 0-9 and _)" >&2; return 1; }
+    ! in_list "$word" "$SERVICE_ENV_COMMON_KEYS" \
+      || { echo "error: SERVICE_ENV_KEYS of $file lists $word, a common key" >&2; return 1; }
+  done
+  for word in $stack_toolchain; do
+    [[ $word =~ $tool_re ]] \
+      || { echo "error: '$word' in TOOLCHAIN of $file is not a tool:version entry" >&2; return 1; }
+  done
+}
+
+# stack_contract_check <stack name>: returns 1, with the reason on stderr, when the loaded
+# manifest states another contract version than the harness core.
+stack_contract_check() {
+  [ "$stack_contract_version" = "$MS_KIT_CONTRACT_VERSION" ] && return 0
+  echo "error: the Stack '$1' states CONTRACT_VERSION=$stack_contract_version in its manifest;" \
+    "this harness core implements contract version $MS_KIT_CONTRACT_VERSION" >&2
+  return 1
+}
+
+# stack_of_key <key>: the Stack folders, other than the loaded one, whose manifest lists the key.
+stack_of_key() {
+  local dir list=""
+  for dir in "$MS_KIT_STACKS_DIR"/*/; do
+    dir="${dir%/}"
+    [ "$dir" != "$stack_dir" ] && [ -f "$dir/$STACK_MANIFEST" ] || continue
+    in_list "$1" "$(service_env_get "$dir/$STACK_MANIFEST" SERVICE_ENV_KEYS)" \
+      && list="$list, ${dir##*/}"
+  done
+  printf '%s\n' "${list#, }"
+}
+
+# load_stack <service.env>: reads STACK and loads the manifest of that Stack. Stops with
+# exit 2 on a missing or unknown STACK, and with exit 3 on a broken manifest or another
+# contract version. Sets stack_name and stack_dir.
+load_stack() {
+  local file="$1"
+  stack_name="$(service_env_get "$file" STACK)"
+  if [ -z "$stack_name" ]; then
+    echo "error: $file has no value for STACK. Add the line STACK=<stack>; the Stack folders in $MS_KIT_STACKS_DIR: $(stack_folders)" >&2
+    exit 2
+  fi
+  stack_dir="$MS_KIT_STACKS_DIR/$stack_name"
+  case "$stack_name" in
+    *[!a-z0-9-]*) stack_dir="" ;;
+  esac
+  if [ -z "$stack_dir" ] || [ ! -d "$stack_dir" ]; then
+    echo "error: STACK=$stack_name in $file names no Stack folder. The Stack folders in $MS_KIT_STACKS_DIR: $(stack_folders)" >&2
+    exit 2
+  fi
+  stack_manifest_load "$stack_dir" || exit 3
+  stack_contract_check "$stack_name" || exit 3
+}
+
 load_service_env() {
-  local name="$1" projects_dir="$MS_KIT_PROJECTS_DIR" cwd rel file line key value var rc
+  local name="$1" projects_dir="$MS_KIT_PROJECTS_DIR" cwd rel file line key value var rc others
   shift
 
   if [ -z "$name" ]; then
@@ -145,6 +278,7 @@ load_service_env() {
   file="$project_dir/service.env"
   [ -f "$file" ] || service_env_fail "project '$name' has no service.env ($file)"
 
+  load_stack "$file"
   service_env_clear
 
   while IFS= read -r line || [ -n "$line" ]; do
@@ -155,15 +289,23 @@ load_service_env() {
       2) echo "error: not a KEY=value line in $file: ${line%$'\r'}" >&2; exit 2 ;;
     esac
     key="$service_env_key"
+    if ! in_list "$key" "$SERVICE_ENV_COMMON_KEYS $stack_keys"; then
+      others="$(stack_of_key "$key")"
+      if [ -n "$others" ]; then
+        echo "error: key '$key' in $file belongs to the Stack $others, not to the Stack '$stack_name' of this service" >&2
+      else
+        echo "error: unknown key '$key' in $file (the keys of the Stack '$stack_name': $SERVICE_ENV_COMMON_KEYS $stack_keys)" >&2
+      fi
+      exit 2
+    fi
     var="$(service_env_var "$key")"
-    [ -n "$var" ] || { echo "error: unknown key '$key' in $file" >&2; exit 2; }
     value="$(service_env_resolve "$project_dir" "$key" "$service_env_value")"
     printf -v "$var" '%s' "$value"
   done < "$file"
 
   for key in "$@"; do
     var="$(service_env_var "$key")"
-    [ -n "$var" ] && [ -n "${!var}" ] || {
+    [ -n "${!var:-}" ] || {
       echo "error: $file has no value for $key" >&2
       exit 2
     }

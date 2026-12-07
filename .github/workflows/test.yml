@@ -1,4 +1,4 @@
-# Runs the five test scripts of the starter on every push and pull request.
+# Runs the six test scripts of the starter on every push and pull request.
 # The scripts target the macOS bash 3.2 and the BSD tools, so the job runs on macOS
 # with /bin/bash. Every test step runs, also after a failed one, so one run reports
 # every failing script; one failure fails the job.
@@ -43,3 +43,7 @@ jobs:
       - name: Build checks
         if: ${{ !cancelled() }}
         run: /bin/bash kit/scripts/test-check.sh
+
+      - name: Stack dispatch
+        if: ${{ !cancelled() }}
+        run: /bin/bash kit/scripts/test-dispatch.sh

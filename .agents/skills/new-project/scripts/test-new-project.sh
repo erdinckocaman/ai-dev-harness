@@ -25,6 +25,7 @@ mkdir -p "$REPOS" "$HARNESS/.agents/skills"
 git_q() { git -c user.name=test -c user.email=test@example.com "$@" >/dev/null 2>&1; }
 
 cp -R "$ROOT/kit" "$HARNESS/kit"
+cp -R "$ROOT/stacks" "$HARNESS/stacks"
 cp -R "$ROOT/.agents/skills/new-project" "$HARNESS/.agents/skills/new-project"
 git_q -C "$HARNESS" init -q
 git_q -C "$HARNESS" add -A
@@ -144,7 +145,9 @@ for f in AGENTS.md CLAUDE.md service.env GLOSSARY.md docs/adr/.gitkeep .scratch/
   expect_out "created  $f" "single module: the report lists $f as created"
 done
 out="$(cat "$P/service.env")"
-expect_out "SOURCE_REPO=~/src/billing
+EXAMPLE_STACK="$(grep '^STACK=' "$HARNESS/kit/examples/projects/sample-service/service.env")"
+expect_out "$EXAMPLE_STACK
+SOURCE_REPO=~/src/billing
 SERVICE_NAME=billing-service
 SERVICE_PORT=8085
 CONTAINER_MODULE=.
@@ -355,8 +358,8 @@ expect_rc 2 "an unknown option is a usage error"
 # A relative SOURCE_REPO is relative to the project folder, for new-project and the kit scripts.
 
 mkdir -p "$PROJECTS/relative"
-printf 'SOURCE_REPO=../../../home/src/billing\nROOT_ARTIFACT_ID=billing-service\n' \
-  >"$PROJECTS/relative/service.env"
+printf '%s\nSOURCE_REPO=../../../home/src/billing\nROOT_ARTIFACT_ID=billing-service\n' \
+  "$EXAMPLE_STACK" >"$PROJECTS/relative/service.env"
 new_project --dry-run --name relative "$BILLING"
 expect_rc 0 "a run into a project whose relative SOURCE_REPO names the repository succeeds"
 out="$(cd "$HARNESS" && bash kit/scripts/set-version.sh --project relative 2>&1)"

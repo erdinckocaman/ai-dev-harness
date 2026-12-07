@@ -341,11 +341,12 @@ example_branch="$(example_value DEFAULT_BRANCH)"
 example_port="$(example_value SERVICE_PORT)"
 
 # The discovered values, in the svc_ variables of lib/service-env.sh. FILE_HEADER is never
-# discovered: it stays empty.
+# discovered: it stays empty. STACK is the Stack of the example project.
 service_env_clear
+svc_stack="$(example_value STACK)"
 svc_repo="$source_repo"
-svc_name="$service_name"
-svc_port="$service_port"
+svc_service_name="$service_name"
+svc_service_port="$service_port"
 svc_container_module="$container_module"
 svc_main_class="$main_class"
 svc_helm_chart="$helm_chart"
@@ -356,7 +357,7 @@ svc_default_branch="$default_branch"
 value_of() {
   local var
   var="$(service_env_var "$1")"
-  if [ -n "$var" ]; then printf '%s\n' "${!var}"; fi
+  if [ -n "$var" ]; then printf '%s\n' "${!var-}"; fi
 }
 shown_value() {
   local value

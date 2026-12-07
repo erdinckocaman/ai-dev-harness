@@ -18,8 +18,9 @@ Every script works on one service project, `projects/<name>/` of the harness, an
 ## `service.env`
 
 `lib/service-env.sh` is the one parser of `service.env`: the kit scripts, the `new-project`
-script and the standards gate (`hooks/standards-gate.sh`) all read the file through it. No
-script sources `service.env`. The rules:
+script and the standards gate (`hooks/standards-gate.sh`) all read the file through it. It also
+parses the manifest of a Stack (`../../stacks/CONTRACT.md`). No script sources `service.env` or
+a manifest. The rules:
 
 - One `KEY=value` per line; blank lines and `#` comment lines are skipped. No quotes.
 - Spaces around the key and around the value are dropped.
@@ -27,13 +28,21 @@ script sources `service.env`. The rules:
 - A value `~`, or one that starts with `~/`, starts at `$HOME`.
 - A relative `SOURCE_REPO` or `FILE_HEADER` is relative to the project folder, the folder that
   holds `service.env`, not to the working directory. A trailing `/` is dropped.
-- An unknown key, or a line that is not `KEY=value`, stops a kit script. The gate and
-  `new-project` read only the key they need and skip such lines.
+- An unknown key, a key of another Stack, or a line that is not `KEY=value`, stops a kit script
+  with exit `2`. The gate and `new-project` read only the key they need and skip such lines.
+- **`STACK` is mandatory.** Its value is the name of a folder in `stacks/`. A missing `STACK`,
+  or a value with no Stack folder, stops a kit script with exit `2`; the message lists the Stack
+  folders. A manifest that is broken, or that states another contract version, stops a kit
+  script with exit `3`.
+- **The key set is closed.** The common keys are `STACK`, `SOURCE_REPO` and `DEFAULT_BRANCH`.
+  Each other key is a key of the Stack of the service: the manifest of the Stack lists it in
+  `SERVICE_ENV_KEYS`.
 
 The `new-project` skill writes it from the source repository when it creates the project.
 
 | Key | Value | Read by |
 |---|---|---|
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh` calls the operation of the Stack |
 | `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `run-local.sh`, `mvn-test.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
 | `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | `run-local.sh` messages |
 | `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: port check and `--stop` |
@@ -43,6 +52,27 @@ The `new-project` skill writes it from the source repository when it creates the
 | `ROOT_ARTIFACT_ID` | `artifactId` of the root `pom.xml` | `set-version.sh`: finds the root version |
 | `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD` |
 | `FILE_HEADER` | Optional. A file with the lines that every Java source must start with; a relative path is relative to the project folder | `check.sh`: the file header check. Without the key, the check is off |
+
+## `build.sh` — build a service
+
+The neutral entry point of the operation `build` (`../../stacks/CONTRACT.md`). It reads `STACK`
+in `service.env`, checks the manifest of that Stack, and runs the build script of the Stack in
+the source repository. It names no build tool.
+
+```bash
+scripts/build.sh --project orders-service
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--project <name>` | the project of the working directory | The service project |
+| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+
+Exit status: `0` built, `1` the build failed, `2` usage error, `3` could not run. The exit
+status of the Stack script reaches the caller unchanged. The test,
+`scripts/test-dispatch.sh`, runs `build.sh` against stub Stacks in a temp folder.
+
+---
 
 ## `run-local.sh` — start the service locally with an env file
 
