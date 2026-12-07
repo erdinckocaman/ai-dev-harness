@@ -21,9 +21,9 @@ as the team keeps them.
      Spring context fails to start. The script reads the run output and exits `1`. It also
      stops the full script → Maven → JVM chain, and never kills a process that is not the
      service.
-   - `mvn-test.sh` — surefire prints `Tests run: 0` for `@Nested`-only classes, and a method
-     filter silently drops nested classes. The script reads the XML reports and fails when no
-     test ran.
+   - `test.sh` — a test tool can pass when no test ran, for example on a selector with no
+     match, and can print wrong counts. The script ends with one total line (tests, failures,
+     errors, skipped) from the reports of the run, and fails when zero tests ran.
    - `set-version.sh` — sets one version in every `pom.xml` and the Helm `appVersion`, then
      verifies that no stale reference is left.
    - `run-suite.sh` — runs [hurl](https://hurl.dev) acceptance suites with **gates**: a block
@@ -40,7 +40,7 @@ kit/
   README.md                  # this file
   WORKFLOW.md                # the agent workflow: two invariants and the workspace-first loop
   regenerating-codebase.md   # how an agent regenerates a project's CODEBASE.md
-  scripts/                   # build, run-local, mvn-test, set-version, run-suite, check (see scripts/README.md)
+  scripts/                   # build, test, run-local, set-version, run-suite, check (see scripts/README.md)
   checks/                    # the Maven module behind check.sh: ArchUnit rules, tool versions
   acceptance-tests/          # hurl conventions: running and gating, assertion house style
   examples/projects/sample-service/   # a complete service project to copy
@@ -83,7 +83,7 @@ The variables use the prefix `MS_KIT_` (microservice kit).
 | Variable | Default | Meaning |
 |---|---|---|
 | `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that `run-local.sh` loads |
-| `MS_KIT_JDK` | `21` | The JDK version the build pins |
+| `MS_KIT_JDK` | `21` | The JDK version that `run-local.sh` pins |
 
 `service.env` keys: [`scripts/README.md`](scripts/README.md#serviceenv).
 
@@ -91,7 +91,7 @@ The variables use the prefix `MS_KIT_` (microservice kit).
 
 - bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `lsof`; Maven; [hurl](https://hurl.dev)
   8.x for the acceptance suites.
-- JDK selection uses `/usr/libexec/java_home`, so it is macOS-only today.
+- `run-local.sh` finds the JDK with `/usr/libexec/java_home`, so it is macOS-only today.
 - The scripts assume a multi-module Maven reactor with one `*-container` module that starts the
   application, an optional Helm chart, and strict `MAJOR.MINOR.PATCH` versions. A service that
   does not fit records the gap in its own `AGENTS.md`; extend a script when real work needs it.

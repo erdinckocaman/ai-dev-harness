@@ -19,6 +19,8 @@ set -uo pipefail
 source "$MS_KIT_LIB_DIR/stack.sh"
 # shellcheck source=lib/toolchain.sh
 source "$MS_KIT_STACK_DIR/scripts/lib/toolchain.sh"
+# shellcheck source=lib/maven-log.sh
+source "$MS_KIT_STACK_DIR/scripts/lib/maven-log.sh"
 
 [ $# -eq 0 ] || stack_result build 2 "build takes no argument: $*"
 [ -f pom.xml ] || stack_result build 3 "no pom.xml in $MS_KIT_REPO: the Stack builds a Maven reactor"
@@ -26,8 +28,7 @@ source "$MS_KIT_STACK_DIR/scripts/lib/toolchain.sh"
 use_jdk build
 use_maven build
 
-tmp_dir="${TMPDIR:-/tmp}"
-log="$(mktemp "${tmp_dir%/}/build.XXXXXX")"
+log="$(maven_log_file build)"
 echo "mvn -B clean install -DskipTests (full log: $log)"
 mvn -B --no-transfer-progress clean install -DskipTests > "$log" 2>&1
 status=$?
@@ -35,11 +36,5 @@ status=$?
 
 echo
 echo "The error lines of the Maven log:"
-errors="$(grep -E '^\[ERROR\]' "$log" \
-  | grep -vE '^\[ERROR\] *$|Re-run Maven|full stack trace|Help 1|For more information|^\[ERROR\] -> ')"
-if [ -n "$errors" ]; then
-  printf '%s\n' "$errors" | head -n 30
-else
-  tail -n 30 "$log"
-fi
+maven_log_errors "$log"
 stack_result build 1 "mvn exited $status (full log: $log)"

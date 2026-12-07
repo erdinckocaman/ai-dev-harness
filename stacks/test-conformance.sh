@@ -26,6 +26,8 @@ core_version="$(bash -c '. "$1" && printf "%s" "$MS_KIT_CONTRACT_VERSION"' _ "$k
 # The keys of a manifest, each one mandatory, and the optional operations.
 manifest_keys="CONTRACT_VERSION OPTIONAL_OPERATIONS SERVICE_ENV_KEYS TOOLCHAIN"
 optional_operations="start stop"
+# The form of the total line of test.
+total_re='^test: (passed|failed): tests [0-9]+, failures [0-9]+, errors [0-9]+, skipped [0-9]+$'
 
 # --- Assertions -------------------------------------------------------------------------------
 
@@ -58,6 +60,23 @@ expect() {
   else
     not_ok "$name" "want exit $want$([ -n "$missing" ] && printf ' with%s' "$missing"); got exit $got
 $out"
+  fi
+}
+
+# expect_total <case> — the last line of the output of the last run is the total line of test
+# (CONTRACT.md, "test"), and it shows one test or more.
+expect_total() {
+  local last tests
+  last="$(printf '%s\n' "$out" | tail -n 1)"
+  if ! printf '%s\n' "$last" | grep -qE "$total_re"; then
+    not_ok "$1" "want the total line as the last line; got '$last'"
+    return
+  fi
+  tests="$(printf '%s\n' "$last" | sed 's/^test: [a-z]*: tests \([0-9]*\),.*/\1/')"
+  if [ "$tests" -ge 1 ]; then
+    ok "$1"
+  else
+    not_ok "$1" "want one test or more; got '$last'"
   fi
 }
 
@@ -151,6 +170,15 @@ git_as_test() {
     -c core.hooksPath=/dev/null "$@"
 }
 
+# sample_value <stack> <key> — prints the value of the key in sample/conformance.env of the Stack:
+# a value of the sample that the conformance test cannot know (CONTRACT.md, "The sample
+# repository"). Prints nothing when the file or the key is missing.
+sample_value() {
+  local file="$here/$1/sample/conformance.env"
+  [ -f "$file" ] || return 0
+  manifest_value "$file" "$2"
+}
+
 # sample_copy <stack> — copies sample/repo of the Stack into a temp folder, commits it, pushes it
 # to a bare origin, and writes the project folder projects/<stack>/ with the sample service.env
 # of the Stack and the common values of the copy. Returns 1 when the Stack has no sample.
@@ -186,6 +214,21 @@ run_operations() {
   entry build.sh "$stack"
   expect "$stack: build.sh exits 0 for the sample repository" 0
   expect_last "$stack: build.sh ends with its result line" "build: passed"
+
+  # test
+  local selector
+  entry test.sh "$stack"
+  expect "$stack: test.sh exits 0 for the sample repository" 0
+  expect_total "$stack: the total line of test.sh shows one test or more"
+  selector="$(sample_value "$stack" TEST_SELECTOR)"
+  if [ -z "$selector" ]; then
+    not_ok "$stack: the sample supplies a test selector" \
+      "no TEST_SELECTOR in $here/$stack/sample/conformance.env"
+  else
+    entry test.sh "$stack" "$selector"
+    expect "$stack: test.sh with the sample selector exits 0" 0
+    expect_total "$stack: the total line of test.sh with the sample selector shows one test or more"
+  fi
 }
 
 # --- Each Stack -------------------------------------------------------------------------------

@@ -1,23 +1,25 @@
 #!/usr/bin/env bash
 # Tests for the dispatch of the Stack contract at its outer seam: a neutral entry point
-# (kit/scripts/build.sh) in, its exit status and output out.
+# (kit/scripts/build.sh, kit/scripts/test.sh) in, its exit status and output out.
 #
 # The test writes two stub Stacks, "stub" and "other", in a temp folder and moves the Stack
 # folder there with MS_KIT_STACKS_DIR, as it moves the projects folder with MS_KIT_PROJECTS_DIR.
-# The build script of the stub prints what it receives and exits with STUB_EXIT. The test needs
-# no JDK, and it names no real Stack.
+# The build script and the test script of the stub print what they receive and exit with
+# STUB_EXIT. The test script gives STUB_TOTALS to the kit helper stack_test_result when it is set.
+# The test needs no JDK, and it names no real Stack.
 #
 # Usage: bash kit/scripts/test-dispatch.sh
 set -u
 here="$(cd "$(dirname "$0")" && pwd -P)"
 build="$here/build.sh"
+test_sh="$here/test.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0
 export MS_KIT_PROJECTS_DIR="$tmp/projects"
 export MS_KIT_STACKS_DIR="$tmp/stacks"
 mkdir -p "$MS_KIT_PROJECTS_DIR" "$MS_KIT_STACKS_DIR" "$tmp/repo" "$tmp/other-repo"
-unset STUB_EXIT
+unset STUB_EXIT STUB_TOTALS
 
 # --- Fixture ----------------------------------------------------------------------------------
 
@@ -58,6 +60,17 @@ stack_pin nothing || echo "stub build: no pin for nothing"
 exit "${STUB_EXIT:-0}"
 EOF
 chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/build.sh"
+put "$MS_KIT_STACKS_DIR/stub/scripts/test.sh" <<'EOF'
+#!/usr/bin/env bash
+source "$MS_KIT_LIB_DIR/stack.sh"
+for arg in "$@"; do echo "stub test: arg=$arg"; done
+echo "stub test: project=$MS_KIT_PROJECT"
+echo "stub test: repo=$MS_KIT_REPO"
+# shellcheck disable=SC2086
+[ -z "${STUB_TOTALS:-}" ] || stack_test_result $STUB_TOTALS
+exit "${STUB_EXIT:-0}"
+EOF
+chmod +x "$MS_KIT_STACKS_DIR/stub/scripts/test.sh"
 stack other "OTHER_KEY"
 # A file in the Stack folder that is not a folder is not a Stack.
 echo "# The contract." > "$MS_KIT_STACKS_DIR/CONTRACT.md"
@@ -162,6 +175,87 @@ expect "no SOURCE_REPO and no --repo is a usage error" 2 "SOURCE_REPO"
 run --project good --repo "$tmp/nowhere"
 expect "a source repository that does not exist is a usage error" 2 "$tmp/nowhere"
 
+# --- test.sh ----------------------------------------------------------------------------------
+
+# run_test <args...> — runs test.sh; the output in $out, the exit status in $got.
+run_test() {
+  out="$("$test_sh" "$@" 2>&1)"; got=$?
+}
+
+# expect_last <case> <line> — the last line of the output of the last run is <line>.
+expect_last() {
+  local last
+  last="$(printf '%s\n' "$out" | tail -n 1)"
+  if [ "$last" = "$2" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: want the last line "%s"; got "%s"\n%s\n\n' "$1" "$2" "$last" "$out"
+  fi
+}
+
+run_test --project good
+expect "test.sh with no selector calls the test script of the Stack with no argument" 0 \
+  "stub test: project=good" "stub test: repo=$tmp/repo"
+expect_no "test.sh with no selector passes no argument" "stub test: arg="
+
+run_test --project good 'OrderTest#cancel' 'a selector with spaces' -- --not-a-flag
+got_args="$(printf '%s\n' "$out" | sed -n 's/^stub test: arg=//p' | tr '\n' '|')"
+if [ "$got" -eq 0 ] && [ "$got_args" = "OrderTest#cancel|a selector with spaces|--not-a-flag|" ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  printf 'FAIL test.sh gives each selector to the Stack, in order: got exit %s, args %s\n%s\n\n' \
+    "$got" "$got_args" "$out"
+fi
+
+for status in 0 1 2 3; do
+  out="$(STUB_EXIT=$status "$test_sh" --project good 2>&1)"; got=$?
+  expect "exit $status of the Stack test script reaches the caller of test.sh" "$status" "stub test:"
+done
+
+out="$(STUB_EXIT=7 "$test_sh" --project good 2>&1)"; got=$?
+expect "an exit status of the test script outside the contract is could not run" 3 "exited 7"
+
+run_test --project=good --repo "$tmp/other-repo"
+expect "test.sh: --repo overrides SOURCE_REPO" 0 "stub test: repo=$tmp/other-repo"
+
+out="$(cd "$MS_KIT_PROJECTS_DIR/good" && "$test_sh" 2>&1)"; got=$?
+expect "test.sh: the project of the working directory is the default" 0 "stub test: project=good"
+
+run_test --help
+expect "test.sh --help prints the usage" 0 "Usage:" "selector"
+
+# The total line: stack_test_result <tool status> <tests> <failures> <errors> <skipped>.
+out="$(STUB_TOTALS="0 3 0 0 1" "$test_sh" --project good 2>&1)"; got=$?
+expect "stack_test_result passes a run with tests and no failure" 0
+expect_last "the total line holds the skipped tests" \
+  "test: passed: tests 3, failures 0, errors 0, skipped 1"
+
+out="$(STUB_TOTALS="0 0 0 0 0" "$test_sh" --project good 2>&1)"; got=$?
+expect "zero tests is a failure" 1 "No test ran"
+expect_last "the total line of zero tests" "test: failed: tests 0, failures 0, errors 0, skipped 0"
+
+out="$(STUB_TOTALS="0 2 0 0 2" "$test_sh" --project good 2>&1)"; got=$?
+expect "a run where each test was skipped is zero tests, a failure" 1 "No test ran"
+expect_last "the total line of a run where each test was skipped" \
+  "test: failed: tests 2, failures 0, errors 0, skipped 2"
+
+out="$(STUB_TOTALS="0 3 1 0 0" "$test_sh" --project good 2>&1)"; got=$?
+expect "a failed test is exit 1" 1
+expect_last "the total line of a failed test" "test: failed: tests 3, failures 1, errors 0, skipped 0"
+
+out="$(STUB_TOTALS="0 3 0 2 0" "$test_sh" --project good 2>&1)"; got=$?
+expect "a test error is exit 1" 1
+expect_last "the total line of a test error" "test: failed: tests 3, failures 0, errors 2, skipped 0"
+
+out="$(STUB_TOTALS="1 3 0 0 0" "$test_sh" --project good 2>&1)"; got=$?
+expect "a failed test tool is exit 1, also when each test passed" 1
+expect_last "the total line of a failed tool" "test: failed: tests 3, failures 0, errors 0, skipped 0"
+
+out="$(STUB_TOTALS="0 three 0 0 0" "$test_sh" --project good 2>&1)"; got=$?
+expect "a total that is not a number is could not run" 3 "test: could not run"
+
 # --- STACK ------------------------------------------------------------------------------------
 
 project no-stack "SOURCE_REPO=$tmp/repo"
@@ -262,7 +356,7 @@ expect "a build script that is not executable is exit 3" 3 "executable"
 
 # --- The kit scripts of today use the same parser ---------------------------------------------
 
-for script in check.sh set-version.sh; do
+for script in test.sh check.sh set-version.sh; do
   out="$("$here/$script" --project no-stack 2>&1)"; got=$?
   expect "$script stops on a missing STACK" 2 "STACK"
   out="$("$here/$script" --project foreign-key 2>&1)"; got=$?

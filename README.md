@@ -77,14 +77,14 @@ Do not use a GitHub fork: a fork of a public repository cannot be private.
 | bash 3.2+ with `find`, `grep`, `sed`, `awk` | every script |
 | git | `kit/scripts/check.sh` (the commit check), the `new-project` skill |
 | python3 | `hooks/standards-gate.sh` (the standards gate) |
-| JDK 21 or later | `kit/scripts/check.sh` (the ArchUnit runner); `mvn-test.sh` and `run-local.sh` pin JDK 21 |
-| Maven | `kit/scripts/check.sh` (builds `kit/checks/`), `mvn-test.sh`, `run-local.sh` |
+| JDK 21 or later | `kit/scripts/check.sh` (the ArchUnit runner); `build.sh` and `test.sh` (the JDK that `TOOLCHAIN` of the Stack pins); `run-local.sh` pins JDK 21 |
+| Maven | `kit/scripts/check.sh` (builds `kit/checks/`), `build.sh`, `test.sh`, `run-local.sh` |
 | [hurl](https://hurl.dev) 8.x | `kit/scripts/run-suite.sh` (the acceptance suites) |
 | lsof | `kit/scripts/run-local.sh` (the port check; skipped when absent) |
 | [Claude Code](https://claude.com/claude-code) | runs the standards gate hooks |
 
-`mvn-test.sh` and `run-local.sh` find the JDK with `/usr/libexec/java_home`, so they run on
-macOS only today (`kit/README.md`).
+`run-local.sh` finds the JDK with `/usr/libexec/java_home`, so it runs on macOS only today
+(`kit/README.md`).
 
 ### 3. Set the context7 key
 

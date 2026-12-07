@@ -10,7 +10,7 @@ For a service, follow `kit/WORKFLOW.md`: start in `projects/<name>/`, read the s
 
 Use /tdd where possible, at pre-agreed seams.
 
-Compile regularly, run single test classes regularly (`kit/scripts/mvn-test.sh`), and run the full test suite once at the end.
+Compile regularly, run the selected tests regularly (`kit/scripts/test.sh <selector>`), and run the full test suite once at the end (`kit/scripts/test.sh`).
 
 Once done, use /code-review to review the work.
 

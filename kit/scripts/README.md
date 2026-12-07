@@ -42,8 +42,8 @@ The `new-project` skill writes it from the source repository when it creates the
 
 | Key | Value | Read by |
 |---|---|---|
-| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh` calls the operation of the Stack |
-| `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `run-local.sh`, `mvn-test.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh` and `test.sh` call the operation of the Stack |
+| `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
 | `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | `run-local.sh` messages |
 | `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: port check and `--stop` |
 | `CONTAINER_MODULE` | The `*-container` module directory; `.` for a single-module service | `run-local.sh`: the module it launches |
@@ -140,38 +140,39 @@ running), `1` otherwise.
 
 ---
 
-## `mvn-test.sh` — run selected test classes with a clear result
+## `test.sh` — run the tests of a service
 
-Runs the given test classes of one module on the pinned JDK, then reads the surefire XML
-reports that this run wrote and prints one line per top-level class (tests, failures, errors,
-skipped), the failing test names, and a total.
+The neutral entry point of the operation `test` (`../../stacks/CONTRACT.md`). It reads `STACK`
+in `service.env` and runs the test script of that Stack in the source repository. With no
+selector it runs the full test suite; with selectors it runs the selected tests. The form of a
+selector belongs to the Stack: the header of `stacks/<stack>/scripts/test.sh` states it.
 
 ```bash
-scripts/mvn-test.sh --project orders-service orders-domain OrderTest
-scripts/mvn-test.sh --project orders-service orders-domain 'OrderTest#cancel_twice_isIdempotent' MoneyTest
-scripts/mvn-test.sh --project orders-service --am orders-application OrderApplicationServiceTest
+scripts/test.sh --project orders-service                        # the full suite
+scripts/test.sh --project orders-service OrderTest               # one test class
+scripts/test.sh --project orders-service 'OrderTest#cancel' MoneyTest
 ```
 
-`<module>` is a module directory name, a path from the repo root, or `:artifactId`. `--am` also
-builds the modules it depends on, so it does not compile against stale sibling jars. Exit
-status: `0` passed, `1` test or build failure, `2` usage error, `3` the build passed but no test
-ran. The full Maven log path is printed first.
+| Flag | Default | Description |
+|---|---|---|
+| `--project <name>` | the project of the working directory | The service project |
+| `--repo <path>` | `SOURCE_REPO` | Source repo path |
 
-### Why plain surefire output misleads
+The output gives a line for each test class and names each failed test. It ends with the total
+line, in one form for each Stack:
 
-Verified on surefire 3.5.5 with the JUnit Platform provider:
+```
+test: passed: tests 12, failures 0, errors 0, skipped 1
+```
 
-- **`Tests run: 0` on `@Nested`-only classes.** Surefire prints a `Tests run: 0 … in <Class>`
-  line for the outer class, and labels the real counts with the nested classes' `@DisplayName`.
-  The XML `<testsuite tests="…">` total is correct; the script reads only that.
-- **A method filter drops nested classes.** A bare `-Dtest=Foo` runs Foo's `@Nested` classes, but
-  only while no filter entry names a method. Once one does, `Foo` and `Foo#m` both miss them. The
-  script pairs each entry with `Foo$*` (or `Foo$*#m`). It does not use `Foo*`, because that also
-  matches other classes, such as `FooBarTest`.
-- **`mvn -q` prints nothing on success,** and an unknown class name passes silently with
-  `-Dsurefire.failIfNoSpecifiedTests=false`. The script exits `3` when the total is 0.
+Exit status: `0` passed, `1` a test failed, the run failed, or **zero tests ran**, `2` usage
+error, `3` could not run (for example a missing tool, or a tool that does not meet the pin of
+`TOOLCHAIN` in the manifest). A selector with no match is a failure, not a pass. A skipped test
+is in the total line, and is not a pass: a Testcontainers test skips without Docker. A run
+where each test was skipped is zero tests.
 
-Skipped tests are reported, not passed: Testcontainers tests skip without Docker.
+The tests: `scripts/test-dispatch.sh` runs `test.sh` against stub Stacks in a temp folder;
+`../../stacks/test-conformance.sh` runs it against the sample repository of each Stack.
 
 ---
 

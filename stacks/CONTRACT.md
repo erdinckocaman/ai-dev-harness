@@ -22,6 +22,7 @@ stacks/<stack>/
   scripts/lib/        optional: the helpers that the scripts of the Stack share
   sample/repo/        the sample repository (see "The sample repository")
   sample/service.env  the service.env of the sample repository
+  sample/conformance.env  the values of the sample that the conformance test cannot know
   tests/test-*.sh     optional: the tests of the Stack, through the entry points
 ```
 
@@ -62,12 +63,49 @@ kit/scripts/build.sh [--project <name>] [--repo <path>]
 - **Exit status:** `0` built; `1` the build failed; `3` could not run (a missing tool, a tool
   that does not meet its pin, no build file in the repository).
 
+### `test`
+
+`test` runs the full test suite of the service, or the selected tests.
+
+```bash
+kit/scripts/test.sh [--project <name>] [--repo <path>] [--] [<selector>...]
+```
+
+- **Arguments:** zero or more selectors. With no selector, the full suite runs: each kind of
+  test that the build of the service runs. With selectors, only the selected tests run. The entry
+  point gives each argument to the Stack, in order; put a selector that starts with `-` after
+  `--`.
+- **Selectors:** the form of a selector belongs to the Stack. The header of `scripts/test.sh` of
+  the Stack states it. A selector of the wrong form is a usage error, exit `2`.
+- **Output:** the Stack chooses the lines before the last one. They name the tools, give a line
+  for each test class or file, and name each failed test. The last line is the **total line**,
+  in this fixed form for each Stack:
+
+  ```
+  test: <passed|failed>: tests <n>, failures <n>, errors <n>, skipped <n>
+  ```
+
+  `tests` counts each test that the run found, the skipped tests too. `failures` counts the
+  tests whose assertion failed, `errors` the tests that stopped on an unexpected error, and
+  `skipped` the tests that did not run (for example a disabled test, or a test that needs Docker
+  on a machine with no Docker). The total line is the result line of `test`: the helper
+  `stack_test_result` of the kit prints it. When the tests could not run (exit `2` or `3`), the
+  last line is the usual result line, `test: usage error: <reason>` or
+  `test: could not run: <reason>`, and there is no total line.
+- **Exit status:** `0` the tests passed: one test or more ran, and no test failed or erred;
+  `1` a test failed or erred, the run failed (for example a compile error), or **zero tests
+  ran**: a selector with no match, and a run where each test was skipped, are failures, not
+  passes; `2` a selector of the wrong form;
+  `3` could not run (a missing tool, a tool that does not meet its pin, no build file in the
+  repository).
+
 ## The result line
 
 The last line of the output of a Stack script is its result line: `<operation>: passed`,
 `<operation>: failed[: <reason>]`, `<operation>: usage error: <reason>` or
 `<operation>: could not run: <reason>`. The helper `stack_result` of the kit prints it and exits
-with the status (see "The helpers of the kit").
+with the status (see "The helpers of the kit"). The result line of `test` after a run is its
+total line (see "`test`").
 
 ## The exit statuses
 
@@ -126,6 +164,7 @@ A Stack script can source `$MS_KIT_LIB_DIR/stack.sh`:
 | `stack_pin <tool>` | Prints the pin of the tool in `TOOLCHAIN`; returns 1 when `TOOLCHAIN` has no entry for it |
 | `stack_meets_pin <version> <pin>` | True when the version meets the pin |
 | `stack_result <operation> <status> [<reason>]` | Prints the result line and exits with the status |
+| `stack_test_result <tool status> <tests> <failures> <errors> <skipped>` | Prints the total line of `test` and exits: `0` when the test tool exited `0`, one test or more ran (`tests` minus `skipped`), and no test failed or erred; else `1`. A count that is not a number is exit `3` |
 
 ## `STACK` and the keys of `service.env`
 
@@ -177,6 +216,13 @@ against a copy of it, so the sample must pass each operation: it builds, and its
 - **`sample/service.env`** is the `service.env` of the sample repository. It has a value for each
   Stack key that the operations read. The conformance test keeps its Stack keys and writes the
   common keys `STACK`, `SOURCE_REPO` and `DEFAULT_BRANCH` for its copy.
+- **`sample/conformance.env`** holds the values of the sample that the conformance test cannot
+  know, one `KEY=value` per line in the line format of `service.env`. It is parsed and never
+  sourced:
+
+  | Key | Value |
+  |---|---|
+  | `TEST_SELECTOR` | One test selector, in the form of the Stack, that selects at least one test of the sample |
 
 ## Tests
 
@@ -188,10 +234,13 @@ asserts its exit status and its output.
   operations match the scripts that exist, and `CONTRACT_VERSION` is the version of the core.
   It then copies the sample repository into a temp folder, commits it, pushes it to a bare
   origin, and writes a project folder for it. Through the entry points it asserts: `build.sh`
-  exits `0` and ends with `build: passed`. A Stack is complete when the conformance test passes.
+  exits `0` and ends with `build: passed`; `test.sh` exits `0` and its total line shows one
+  test or more; `test.sh` with `TEST_SELECTOR` of the sample exits `0` and its total line shows
+  one test or more. A Stack is complete when the conformance test passes.
 - **The dispatch test,** `kit/scripts/test-dispatch.sh`, writes stub Stacks in a temp folder and
-  tests the dispatch through `build.sh`: the exit statuses, the `STACK` errors, the key errors,
-  the manifest errors, and the context and the helpers that a Stack script gets. It needs no JDK,
+  tests the dispatch through `build.sh` and `test.sh`: the exit statuses, the `STACK` errors,
+  the key errors, the manifest errors, the selectors that reach the Stack, and the context and
+  the helpers that a Stack script gets (the total line of `stack_test_result` among them). It needs no JDK,
   and it names no real Stack. `MS_KIT_STACKS_DIR` moves the Stack folder for the kit tests only,
   as `MS_KIT_PROJECTS_DIR` moves the projects folder. It is not a user setting.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test

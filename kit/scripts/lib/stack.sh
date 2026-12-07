@@ -12,6 +12,15 @@
 #                                   status: 0 "<op>: passed"; 1 "<op>: failed[: <reason>]";
 #                                   2 "<op>: usage error: <reason>"; 3 "<op>: could not run:
 #                                   <reason>"
+#   stack_test_result <tool status> <tests> <failures> <errors> <skipped>
+#                                   prints the total line of the operation test and exits:
+#                                   0 "test: passed: tests <n>, failures <n>, errors <n>,
+#                                   skipped <n>" when the test tool exited 0, one test or more
+#                                   ran (tests minus skipped), and no test failed or erred; else
+#                                   1, the same line with "failed". Zero tests is a failure, also
+#                                   when each test was skipped. <tests> counts each test that the
+#                                   run found, the skipped ones too. A count that is not a number
+#                                   is exit 3.
 #
 # The entry point gives TOOLCHAIN in MS_KIT_TOOLCHAIN. Runs on bash 3.2.
 
@@ -35,6 +44,27 @@ stack_meets_pin() {
     "$2"|"$2".*) return 0 ;;
   esac
   return 1
+}
+
+stack_test_result() {
+  local status="$1" tests="$2" failures="$3" errors="$4" skipped="$5" count result=passed
+  for count in "$tests" "$failures" "$errors" "$skipped"; do
+    case "$count" in
+      ''|*[!0123456789]*)
+        stack_result test 3 "the test totals are not numbers: tests '$tests', failures '$failures', errors '$errors', skipped '$skipped'"
+        ;;
+    esac
+  done
+  if [ "$((tests - skipped))" -le 0 ]; then
+    echo "No test ran: zero tests is a failure (a selector with no match, each test skipped, or a run that stopped before the tests)."
+    result=failed
+  fi
+  if [ "$status" != 0 ] || [ "$failures" -ne 0 ] || [ "$errors" -ne 0 ]; then
+    result=failed
+  fi
+  echo "test: $result: tests $tests, failures $failures, errors $errors, skipped $skipped"
+  [ "$result" = passed ] || exit 1
+  exit 0
 }
 
 stack_result() {
