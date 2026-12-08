@@ -27,6 +27,9 @@ stacks/<stack>/
   sample/conformance.env  the values of the sample that the conformance test cannot know
   sample/violation/   the seeded violation: files that the conformance test copies over a copy
                       of the sample repository
+  CODEBASE-NOTES.md   the codebase map notes: what to inspect in the source repository for the
+                      CODEBASE.md of a service, and the examples for the steps of the neutral
+                      procedure ../kit/regenerating-codebase.md; mandatory
   gate-routes.txt     the routes of the Stack for the standards gate, in the format of
                       ../standards/gate-routes.txt (its header); mandatory, also with no row
   GUIDELINES.md       optional: the routing table of the rules of the Stack ("When -> Read");
@@ -500,6 +503,7 @@ asserts its exit status and its output.
 - **The conformance test,** `stacks/test-conformance.sh`, finds each Stack by its folder and
   names no Stack. For each Stack it checks the manifest: the four keys and no other, the optional
   operations match the scripts that exist, and `CONTRACT_VERSION` is the version of the core.
+  It checks that `CODEBASE-NOTES.md` exists.
   It then copies the sample repository into a temp folder, commits it, pushes it to a bare
   origin, and writes a project folder for it. Through the entry points it asserts: `detect`
   (a dry run of `new-project` with `--stack`) accepts the copy, gives a value line for each key

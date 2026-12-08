@@ -189,6 +189,17 @@ check_manifest() {
   fi
 }
 
+# check_notes <stack> — the Stack has its codebase map notes, which the neutral procedure
+# kit/regenerating-codebase.md reads.
+check_notes() {
+  local stack="$1" file="$here/$1/CODEBASE-NOTES.md"
+  if [ -s "$file" ]; then
+    ok "$stack: the codebase map notes exist"
+  else
+    not_ok "$stack: the codebase map notes exist" "no $file, or it is empty"
+  fi
+}
+
 # --- The sample repository --------------------------------------------------------------------
 
 # git_as_test <args...> — git with a fixed author and no hook or signature of the caller.
@@ -441,6 +452,7 @@ for dir in "$here"/*/; do
   stacks=$((stacks + 1))
   echo "== $stack"
   check_manifest "$stack"
+  check_notes "$stack"
   sample_copy "$stack" || continue
   run_operations "$stack"
 done

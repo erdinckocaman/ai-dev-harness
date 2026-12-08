@@ -1,15 +1,12 @@
 # Runs the test scripts of the starter on every push and pull request, in two jobs.
 #
 # - macos: every test script, with /bin/bash (bash 3.2) and the BSD tools.
-# - linux: the tests of the Stack contract (the dispatch test, the commit check test, the test
-#   of new-project, the conformance test and the tests of each Stack), the gate test and the
-#   route check test, with the GNU tools. The job runs in a container that holds the tools
-#   of the harness core (bash, git and the GNU tools; its first step installs python3, which
-#   the standards gate needs) and the toolchain that TOOLCHAIN in the manifest of each Stack
-#   states, and no other tool of a Stack. An operation that needs a tool outside TOOLCHAIN then fails this job. Keep the image
-#   in step with TOOLCHAIN.
+# - linux: every test script, with the GNU tools. The job runs in a container that holds the
+#   tools of the harness core (bash, git and the GNU tools; its first step installs python3,
+#   which the standards gate needs) and the toolchain that TOOLCHAIN in the manifest of each
+#   Stack states, and no other tool of a Stack. An operation that needs a tool outside
+#   TOOLCHAIN then fails this job. Keep the image in step with TOOLCHAIN.
 #
-# The other test scripts move to the linux job with the ticket that changes them.
 # Every test step runs, also after a failed one, so one run reports every failing script; one
 # failure fails the job.
 name: test
@@ -100,6 +97,10 @@ jobs:
       - name: Standards gate
         if: ${{ !cancelled() }}
         run: bash hooks/test-standards-gate.sh
+
+      - name: Skill catalog
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-skills.sh
 
       - name: Gate routes
         if: ${{ !cancelled() }}

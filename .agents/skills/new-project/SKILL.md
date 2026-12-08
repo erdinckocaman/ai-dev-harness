@@ -1,6 +1,6 @@
 ---
 name: new-project
-description: Create the workspace project folder projects/<name>/ of a Spring Boot Maven service from its cloned source repository, wired to the kit.
+description: Create the workspace project folder projects/<name>/ of a service from its cloned source repository, wired to the kit, with the Stack that the repository fits.
 disable-model-invocation: true
 ---
 

@@ -8,7 +8,9 @@
 #   - .claude/skills/<name> is missing, is not a symlink, does not resolve, or does not point
 #     at exactly ../../.agents/skills/<name>;
 #   - a skill file names a file, folder or skill of the personal knowledge base the skills came
-#     from, or names a skill that is not in the catalog.
+#     from, or names a skill that is not in the catalog;
+#   - a Markdown file of a skill names a script of a Stack (stacks/<stack>/scripts/): a skill
+#     calls the neutral entry points in kit/scripts/ (stacks/CONTRACT.md).
 # The root catalog must hold at least one skill. Exit 0 prints "check-skills: OK".
 set -u
 
@@ -75,6 +77,10 @@ for c in $catalogs; do
   [ -d "$c/.agents/skills" ] || continue
   hits="$(grep -rInE "$foreign_re" "$c/.agents/skills")"
   [ -z "$hits" ] || bad "foreign references:
+$hits"
+
+  hits="$(grep -rInE --include='*.md' '(^|[^A-Za-z0-9_-])stacks/[^/[:space:]`]+/scripts/' "$c/.agents/skills")"
+  [ -z "$hits" ] || bad "a script of a Stack is named; call the entry point in kit/scripts/ instead:
 $hits"
 
   # Skill references: `x` skill, Skill tool with "x", /x as a command, .claude/skills/x paths.
