@@ -33,24 +33,26 @@ git_q() { git -c user.name=test -c user.email=test@example.com -c commit.gpgsign
 # --- Stub Stacks -------------------------------------------------------------------------------
 
 # write_stack <stacks dir> <name> <SERVICE_ENV_KEYS> <body of detect.sh> [<contract version>]
+#   [<OPTIONAL_OPERATIONS>]
 write_stack() {
   local dir="$1/$2"
   mkdir -p "$dir/scripts"
-  printf 'CONTRACT_VERSION=%s\nOPTIONAL_OPERATIONS=\nSERVICE_ENV_KEYS=%s\nTOOLCHAIN=\n' \
-    "${5:-1}" "$3" >"$dir/manifest.env"
+  printf 'CONTRACT_VERSION=%s\nOPTIONAL_OPERATIONS=%s\nSERVICE_ENV_KEYS=%s\nTOOLCHAIN=\n' \
+    "${5:-1}" "${6:-}" "$3" >"$dir/manifest.env"
   printf '#!/usr/bin/env bash\n%s\n' "$4" >"$dir/scripts/detect.sh"
   chmod +x "$dir/scripts/detect.sh"
 }
 
 # The Stack of the general cases, "toy": it accepts a repository with a toy.conf, takes
-# SERVICE_PORT and TOY_MODE from it, and gives each finding= line of it as a finding. Its
-# version reads and sets the file VERSION.
+# SERVICE_PORT and TOY_MODE from it, and gives each finding= line of it as a finding. It has the
+# optional pair start and stop, so its services get the acceptance test folder. Its version
+# reads and sets the file VERSION.
 write_stack "$HARNESS/stacks" toy "SERVICE_PORT TOY_MODE" '
 repo="$1"
 [ -f "$repo/toy.conf" ] || { echo "detect: failed: no toy.conf in the repository"; exit 1; }
 printf "SERVICE_PORT=%s\n" "$(sed -n "s/^port=//p" "$repo/toy.conf")"
 printf "TOY_MODE=%s\n" "$(sed -n "s/^mode=//p" "$repo/toy.conf")"
-sed -n "s|^finding=|finding: |p" "$repo/toy.conf"'
+sed -n "s|^finding=|finding: |p" "$repo/toy.conf"' 1 "start stop"
 cat >"$HARNESS/stacks/toy/scripts/version.sh" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
@@ -446,6 +448,77 @@ else
 fi
 new_project --dry-run --stack alpha "$ONLY_ALPHA"
 expect_rc 0 "--stack asks only the given Stack: a broken Stack beside it does not stop the run"
+
+# --- The acceptance test folder: only for a Stack with start and stop -------------------------
+# A service whose Stack has no start cannot run, so it has no acceptance suite
+# (kit/WORKFLOW.md, the close-out). new-project reads OPTIONAL_OPERATIONS of the manifest.
+
+PAIR="$SANDBOX/stacks-pair"
+write_stack "$PAIR" lib LIB_KEY "$(marker_detect lib LIB)"
+write_stack "$PAIR" svc SERVICE_PORT \
+  '[ -f "$1/svc.marker" ] || { echo "detect: failed: no svc.marker"; exit 1; }; echo SERVICE_PORT=9100' \
+  1 "start stop"
+STACKS="$PAIR"
+
+LIBRARY="$REPOS/library"
+mkdir -p "$LIBRARY"
+touch "$LIBRARY/lib.marker"
+git_repo "$LIBRARY" main
+
+new_project --dry-run "$LIBRARY"
+expect_rc 0 "no start: a dry run succeeds"
+expect_out "stack: lib (the one Stack that accepts)" "no start: the dry run selects the Stack with no pair"
+expect_out "absent   AGENTS.md" "no start: the dry run lists the files it would create"
+expect_no_out "acceptance-tests" "no start: the dry run lists no file of the acceptance test folder"
+
+new_project "$LIBRARY"
+expect_rc 0 "no start: a run succeeds"
+expect_no_out "acceptance-tests" "no start: the report lists no file of the acceptance test folder"
+L="$PROJECTS/library"
+for f in AGENTS.md CLAUDE.md service.env GLOSSARY.md docs/adr/.gitkeep .scratch/.gitkeep; do
+  expect_file "$L/$f" "no start: the run creates $f"
+done
+expect_no_path "$L/acceptance-tests" "no start: the run writes no acceptance test folder"
+out="$(grep '^|' "$L/AGENTS.md")"
+expect_no_out "acceptance" "no start: AGENTS.md has no row for the acceptance suites"
+expect_out "| Module layout, build/test/run commands |" "no start: AGENTS.md keeps the other rows"
+expect_out "\`../../kit/scripts/README.md\`" "no start: AGENTS.md keeps the row of the kit scripts"
+out="$(cat "$L/AGENTS.md")"
+expect_no_out "acceptance-tests/" "no start: no line of AGENTS.md points to the acceptance test folder"
+
+# A project folder that already holds an acceptance test folder keeps it.
+mkdir -p "$L/acceptance-tests/suites"
+printf 'an owner suite\n' >"$L/acceptance-tests/suites/owner.hurl"
+new_project "$LIBRARY"
+expect_rc 0 "no start: a second run succeeds"
+expect_no_out "acceptance-tests" "no start: a second run lists no file of the acceptance test folder"
+if [ "$(cat "$L/acceptance-tests/suites/owner.hurl" 2>/dev/null)" = "an owner suite" ]; then
+  report ok "no start: an existing acceptance test folder is kept"
+else
+  report fail "no start: an existing acceptance test folder is kept" "the owner suite is gone"
+fi
+
+SERVICE="$REPOS/service"
+mkdir -p "$SERVICE"
+touch "$SERVICE/svc.marker"
+git_repo "$SERVICE" main
+new_project "$SERVICE"
+expect_rc 0 "start and stop: a run succeeds"
+expect_out "stack: svc (the one Stack that accepts)" "start and stop: the run selects the Stack with the pair"
+S="$PROJECTS/service"
+for f in acceptance-tests/README.md acceptance-tests/environments/common.env \
+  acceptance-tests/environments/local.env; do
+  expect_file "$S/$f" "start and stop: the run creates $f"
+  expect_out "created  $f" "start and stop: the report lists $f as created"
+done
+expect_out "left out acceptance-tests/suites/" "start and stop: the report lists the sample suites as left out"
+out="$(cat "$S/acceptance-tests/environments/local.env")"
+expect_out "baseUrl=http://localhost:9100" "start and stop: local.env targets the SERVICE_PORT of detect"
+out="$(grep '^|' "$S/AGENTS.md")"
+expect_out "| This service's acceptance suites and their gated blocks | \`acceptance-tests/README.md\` |" \
+  "start and stop: AGENTS.md has the row for the acceptance suites"
+expect_out "| Run, test, version, acceptance suites | \`../../kit/scripts/README.md\` |" \
+  "start and stop: AGENTS.md has the row of the kit scripts with the acceptance suites"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -280,6 +280,9 @@ kit/scripts/run-local.sh [--project <name>] [--repo <path>] --stop [--] [<argume
 - **A Stack with no pair.** When `OPTIONAL_OPERATIONS` of the manifest does not list the pair,
   `run-local.sh` exits `2`, and its last line says that the Stack has no `start`
   (`start: usage error: the Stack '<stack>' has no start: ...`), or no `stop` with `--stop`.
+  A service of the Stack has no acceptance suite (`kit/WORKFLOW.md`, the close-out). Thus
+  `new-project` writes no acceptance test folder for it, and the project `AGENTS.md` that it
+  writes holds no row for the acceptance suites. `new-project` deletes no folder that exists.
 - **`start`** builds when the build output is not current, starts the service in the
   background, waits for the health probe, prints the path of the log file, and returns. It does
   not hold the terminal: the service runs until `stop`. Two failure guards stay in each Stack:
@@ -582,8 +585,9 @@ asserts its exit status and its output.
 - **The test of `new-project`,** `.agents/skills/new-project/scripts/test-new-project.sh`, writes
   stub Stacks and tests the selection: one Stack accepts, none accepts, two accept, `--stack`,
   one repository as two services of two Stacks, and each case of a Stack that cannot answer. It
-  also tests the files that `new-project` writes, and the `service.env` from the common values and
-  the value lines of `detect`. It names no real Stack.
+  also tests the files that `new-project` writes, for a Stack with the pair and for a Stack with
+  no pair, and the `service.env` from the common values and the value lines of `detect`. It
+  names no real Stack.
 - **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core
   (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack. It
   needs git and no JDK.

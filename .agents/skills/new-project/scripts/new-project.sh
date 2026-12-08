@@ -17,8 +17,10 @@
 #   4. creates each file of the example that is absent in projects/<name>/, and service.env:
 #      the example's identity (name, source repository, mainline, port) is replaced, and the
 #      sample service's own suites, gates, remote targets and glossary terms are left out.
-#      GLOSSARY.md, docs/adr/ and .scratch/ start empty. It never overwrites a file, and it
-#      never runs git.
+#      GLOSSARY.md, docs/adr/ and .scratch/ start empty. The acceptance test folder, and the
+#      lines of AGENTS.md about it, apply only when the Stack supplies start and stop
+#      (OPTIONAL_OPERATIONS of its manifest; kit/WORKFLOW.md, the close-out). It never
+#      overwrites or deletes a file, and it never runs git.
 #
 # Usage:
 #   new-project.sh [--dry-run] [--name <project>] [--stack <stack>] <repository path>
@@ -423,12 +425,42 @@ known_limits() {
   done
 }
 
-render_agents() {
-  if [ ${#findings[@]} -eq 0 ]; then
+# can_start: 0 when the selected Stack supplies the optional pair start and stop. A service of
+# a Stack with no start cannot run locally and has no acceptance suite (kit/WORKFLOW.md, the
+# close-out).
+can_start() {
+  in_list start "$stack_optional_operations"
+}
+
+# applies <path>: 0 when the example file applies to a service of the selected Stack. This is
+# the one place that decides it: the acceptance test folder applies only when can_start.
+applies() {
+  case "$1" in
+    acceptance-tests/*) can_start ;;
+    *) return 0 ;;
+  esac
+}
+
+# The example's AGENTS.md, for the selected Stack: with no start, the row of the acceptance test
+# folder is left out, and the row of the kit scripts does not name the acceptance suites.
+agents_source() {
+  if can_start; then
     identity <"$EXAMPLE/AGENTS.md"
     return
   fi
-  identity <"$EXAMPLE/AGENTS.md" | LIMITS="$(known_limits)" awk '
+  identity <"$EXAMPLE/AGENTS.md" | awk '
+    /^\|/ && /`acceptance-tests\// { next }
+    /^\|/ { gsub(/, acceptance suites \|/, " |") }
+    { print }
+  '
+}
+
+render_agents() {
+  if [ ${#findings[@]} -eq 0 ]; then
+    agents_source
+    return
+  fi
+  agents_source | LIMITS="$(known_limits)" awk '
     skip && /^## / { skip = 0 }
     skip { next }
     { print }
@@ -504,6 +536,7 @@ files=(service.env)
 skipped=()
 while IFS= read -r file; do
   [ "$file" = service.env ] && continue
+  applies "$file" || continue
   if render "$file" >/dev/null 2>&1; then files+=("$file"); else skipped+=("$file"); fi
 done < <(cd "$EXAMPLE" && find . -type f ! -name '.DS_Store' | sed 's|^\./||' | LC_ALL=C sort)
 
