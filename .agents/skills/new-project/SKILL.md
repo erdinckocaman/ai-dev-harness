@@ -53,7 +53,11 @@ Then run:
 Add `--stack` only when the user named the Stack. A dry run writes nothing. Its report gives the
 selected Stack and the answer of each Stack, the proposed project name, the discovered
 `service.env` values (empty when not found), the findings of the fit check, and the status of
-each file.
+each file. The acceptance test folder is in the list only when the Stack supplies `start` and
+`stop` (`OPTIONAL_OPERATIONS` in `stacks/<stack>/manifest.env`). A service of a Stack with
+no `start` has no acceptance suite (`kit/WORKFLOW.md`, the close-out): the script writes no
+acceptance test folder for it, and no row for the acceptance suites in `AGENTS.md`. The script
+deletes no file: an acceptance test folder that exists stays.
 
 ## 2. Confirm the name and the scope
 
@@ -101,6 +105,8 @@ Tell the user, with paths:
 - every file that it skipped because it existed, and every example file it left out as the
   sample service's own (its suites and remote targets: write the service's own when a change
   touches an endpoint);
+- for a Stack with no `start`, that the project has no acceptance test folder, because the
+  service cannot run locally;
 - every finding, and, for an `AGENTS.md` that existed before the run, each finding that its
   "Known limits" does not record; the user decides about those;
 - that nothing is committed.
