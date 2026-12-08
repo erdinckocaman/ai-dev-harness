@@ -41,7 +41,7 @@ for business logic, refactoring, and code review.
 
 | Path | What it is |
 |---|---|
-| `kit/` | The shared kit: `WORKFLOW.md`, `scripts/` (`build`, `test`, `run-local`, `set-version`, `run-suite`, `check`), hurl conventions in `acceptance-tests/`, and a complete example project in `examples/projects/sample-service/` |
+| `kit/` | The shared kit: `WORKFLOW.md`, `scripts/` (`build`, `test`, `run-local`, `set-version`, `run-suite`, `check`), hurl conventions in `acceptance-tests/`, and the example project in `examples/projects/sample-service/`, which `new-project` copies (each Stack supplies its sample `service.env`) |
 | `stacks/` | One folder per Stack, the kind of service that the kit can build, test and check: its manifest, its operation scripts, its sample repository and its tests. `stacks/CONTRACT.md` states the contract; `stacks/test-conformance.sh` tests each Stack against it. The key `STACK` in `service.env` names the Stack of a service |
 | `projects/<name>/` | One folder per service: `AGENTS.md`, `CLAUDE.md`, `service.env`, `CODEBASE.md`, `GLOSSARY.md`, `docs/adr/`, `acceptance-tests/`, `.scratch/`. The `new-project` skill creates it from a cloned repository |
 | `standards/` | The coding standards: `GUIDELINES.md` (the routing table), `guidelines/*.md` (the rules), `gate-routes.txt` (the routes that the standards gate enforces, as data), `check-routes.sh` with its test, and `checks/` (the values of the commit check of the harness core; the values of the checks of a Stack are in its Stack folder) |

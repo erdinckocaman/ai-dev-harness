@@ -5,9 +5,11 @@
 # manifest, then makes a copy of the sample repository of the Stack in a temp folder, with a git
 # history and an origin, and a project folder for it. It then runs each operation through its
 # neutral entry point in kit/scripts/, never a script in a Stack folder, and asserts the exit
-# status and the output. One operation is one block in run_operations. For a Stack with the
-# optional pair start and stop, it starts the sample with run-local.sh, asks the probe itself
-# (one HTTP GET), and stops it; its exit stops a sample that still runs.
+# status and the output. One operation is one block in run_operations. The entry point of
+# detect is the script of the new-project skill: the test runs it with --dry-run, so it writes
+# nothing. For a Stack with the optional pair start and stop, it starts the sample with
+# run-local.sh, asks the probe itself (one HTTP GET), and stops it; its exit stops a sample that
+# still runs.
 #
 # Usage: bash stacks/test-conformance.sh
 # Needs git and the toolchain of each Stack (TOOLCHAIN in its manifest). The first build of a
@@ -15,6 +17,8 @@
 set -u
 here="$(cd "$(dirname "$0")" && pwd -P)"
 kit="$(cd "$here/../kit/scripts" && pwd -P)"
+# The entry point of detect.
+new_project="$(cd "$here/../.agents/skills/new-project/scripts" && pwd -P)/new-project.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
 # The projects whose Service start started; the exit stops each one that still runs.
 started=""
@@ -235,6 +239,9 @@ sample_copy() {
 run_operations() {
   local stack="$1"
 
+  # detect, first: on the fresh copy of the sample
+  detect_operation "$stack"
+
   # check, before build: its precondition does not hold
   entry check.sh "$stack"
   expect "$stack: check.sh before build.sh exits 3 and names build.sh" 3 "build.sh" \
@@ -271,6 +278,34 @@ run_operations() {
 
   # version, last: it edits the copy
   version_operation "$stack"
+}
+
+# detect_operation <stack> — detect accepts the copy of the sample and gives a value line for
+# each Stack key (SERVICE_ENV_KEYS of the manifest), and writes no file in it; detect refuses an
+# empty repository with exit 1. Each run is a dry run of new-project.sh with --stack.
+detect_operation() {
+  local stack="$1" key repo="$tmp/$1/repo" empty="$tmp/$1-empty"
+  out="$(bash "$new_project" --dry-run --stack "$stack" "$repo" 2>&1)"; got=$?
+  expect "$stack: detect accepts the sample repository" 0 "stack: $stack (given with --stack)" \
+    "  $stack: accepts"
+  for key in $(manifest_value "$here/$stack/manifest.env" SERVICE_ENV_KEYS); do
+    if printf '%s\n' "$out" | grep -q "^  $key="; then
+      ok "$stack: detect gives a value line for $key"
+    else
+      not_ok "$stack: detect gives a value line for $key" "no service.env line '$key=' in the report
+$out"
+    fi
+  done
+  if [ -z "$(git -C "$repo" status --porcelain --ignored 2>&1)" ]; then
+    ok "$stack: detect writes no file in the repository"
+  else
+    not_ok "$stack: detect writes no file in the repository" "$(git -C "$repo" status --porcelain --ignored 2>&1)"
+  fi
+
+  mkdir -p "$empty"
+  git_as_test init -q "$empty"
+  out="$(bash "$new_project" --dry-run --stack "$stack" "$empty" 2>&1)"; got=$?
+  expect "$stack: detect refuses an empty repository with exit 1" 1 "  $stack: refuses: "
 }
 
 # http_status <url> — prints the status line of one HTTP GET on a local URL

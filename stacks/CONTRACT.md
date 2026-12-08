@@ -22,7 +22,8 @@ stacks/<stack>/
   scripts/lib/        optional: the helpers that the scripts of the Stack share
   checks/             optional: the check tools of the Stack and their values (see "check")
   sample/repo/        the sample repository (see "The sample repository")
-  sample/service.env  the service.env of the sample repository
+  sample/service.env  the service.env of the sample repository, and the example service.env of
+                      the Stack: the example project of the kit holds none
   sample/conformance.env  the values of the sample that the conformance test cannot know
   sample/violation/   the seeded violation: files that the conformance test copies over a copy
                       of the sample repository
@@ -48,6 +49,46 @@ stacks/<stack>/
 
 The script of an operation is `scripts/<operation>.sh` in the Stack folder. It must be
 executable.
+
+### `detect`
+
+`detect` tells if a repository is a service of the Stack, and gives the `service.env` values of the
+Stack for it. The script of the `new-project` skill calls it to select the Stack of a new service
+(see "How a Stack is selected").
+
+```bash
+.agents/skills/new-project/scripts/new-project.sh [--dry-run] [--name <project>] [--stack <stack>] <repository path>
+```
+
+- **Input:** one argument, the path of the repository: the top folder of a git repository, as an
+  absolute path. There is no project yet, so the context has no project, no `MS_KIT_REPO` and no
+  `MS_KIT_SVC_` variable: only `MS_KIT_STACK`, `MS_KIT_STACK_DIR`, `MS_KIT_LIB_DIR` and
+  `MS_KIT_TOOLCHAIN` (see "How an entry point calls an operation").
+- **`detect` writes no file,** in the repository or elsewhere. It reads the repository content
+  only.
+- **Exit `0`: the repository is a service of this Stack.** The output has two kinds of lines, and
+  no other line:
+  - **one value line for each key of `SERVICE_ENV_KEYS`** of the manifest, in the line format of
+    `service.env`: `KEY=value`, with an empty value when `detect` does not find the value. A
+    common key is not a value line: `new-project` finds the common values itself;
+  - **one finding line for each finding of the fit check:** `finding: <text>`. A finding says, in
+    one line, where the repository does not fit the shape that the Stack requires, and what the
+    gap stops (for example an operation that cannot run, or a value that is empty).
+
+  There is no result line on exit `0`, as for the act `read` of `version`.
+- **Exit `1`: the repository is not a service of this Stack.** The last line is the result line
+  `detect: failed: <reason>`: the reason says what the Stack did not find.
+- **Exit `2`:** a wrong argument. **Exit `3`:** could not run.
+- **A Stack answers only for itself.** Its `detect` does not know the other Stacks, and accepts
+  each repository that is a service of its own shape. A repository of the right kind that does not
+  fit the shape is accepted, with findings.
+
+`new-project` writes `service.env` from the common values that it finds itself (`SOURCE_REPO`,
+the path of the repository; `DEFAULT_BRANCH`, from `origin/HEAD`), the `STACK` value, and the
+value lines of `detect`, in their order. It records each finding in "Known limits" of the project
+`AGENTS.md`. It checks the output against this contract: a `detect` that exits `0` with a
+missing value line, a second value line for a key, a key that is not in `SERVICE_ENV_KEYS`, or
+any other line, cannot answer (see "How a Stack is selected").
 
 ### `build`
 
@@ -271,7 +312,8 @@ The last line of the output of a Stack script is its result line: `<operation>: 
 `<operation>: could not run: <reason>`. The helper `stack_result` of the kit prints it and exits
 with the status (see "The helpers of the kit"). The result line of `test` after a run is its
 total line (see "`test`"). The act `read` of `version` prints, on a success, only the version
-and no result line (see "`version`").
+and no result line (see "`version`"). `detect` prints, on exit `0`, only its value lines and its
+finding lines (see "`detect`").
 
 ## The exit statuses
 
@@ -356,10 +398,36 @@ that needs it could not run.
   message lists the Stack folders that exist), on an unknown key, and on a key of another Stack
   (the message names that Stack).
 
+## How a Stack is selected
+
+`new-project` selects the Stack of a new service. It never guesses: there is no order of
+preference among the Stacks, and no default Stack.
+
+- **With `--stack <stack>`,** it asks only that Stack. The name must be a Stack folder, else
+  `new-project` exits `2` and lists the Stack folders. When the Stack accepts, `new-project`
+  uses it. When it does not, `new-project` stops before any write, exit `1`, with the reason.
+- **With no `--stack`,** it runs the `detect` of each Stack folder. Each Stack answers for
+  itself: it **accepts** (exit `0`, with an output of the contract), **refuses** (exit `1`), or
+  **cannot answer**: a broken manifest, a manifest of another contract version, no executable
+  `scripts/detect.sh`, another exit status, or an output that breaks the contract.
+  - **Exactly one Stack accepts, and each other Stack refuses:** `new-project` uses that Stack.
+  - **No Stack accepts:** it stops before any write, exit `1`, and prints the reason of each
+    Stack.
+  - **More than one Stack accepts:** it stops before any write, exit `1`, lists them, and asks
+    for `--stack`.
+  - **A Stack cannot answer:** the selection is not certain. It stops before any write, exit
+    `1`, and prints the answer of each Stack. Repair the Stack, or name the Stack with
+    `--stack`.
+- **One repository, two services.** A repository with the shapes of two Stacks can be two
+  services: run `new-project` once for each Stack, with `--stack` and `--name`. A project
+  folder belongs to one repository and one Stack: `new-project` completes an existing project
+  folder only when its `service.env` names both, and with no `--name` it takes the project whose
+  `service.env` names both.
+
 ## How an entry point calls an operation
 
-An entry point sources `kit/scripts/lib/entry.sh`, the shared helper of the entry points. The
-call has these steps:
+An entry point in `kit/scripts/` sources `kit/scripts/lib/entry.sh`, the shared helper of the
+entry points. The call has these steps:
 
 1. `entry_parse` takes `--project <name>`, `--repo <path>` and `-h`/`--help`. Each other
    argument goes to the operation, in order. Without `--project`, the project is the one
@@ -378,7 +446,8 @@ call has these steps:
 An entry point that does more than call one operation calls the two steps itself: `check.sh`
 runs the commit check between them, and joins the two results (see "`check`").
 
-The script gets its context in the environment:
+The script gets its context in the environment. The script of `new-project` calls `detect` with
+the four variables of the Stack only (see "`detect`"):
 
 | Variable | Value |
 |---|---|
@@ -398,8 +467,10 @@ against a copy of it, so the sample must pass each operation: it builds, and its
 
 - **Keep it small.** It holds only what an operation needs to prove itself. It has no `.git`
   folder and no build output: the conformance test makes the git history.
-- **`sample/service.env`** is the `service.env` of the sample repository. It has a value for each
-  Stack key that the operations read. The conformance test keeps its Stack keys and writes the
+- **`sample/service.env`** is the `service.env` of the sample repository, and the example
+  `service.env` of the Stack: the example project of the kit,
+  `kit/examples/projects/sample-service/`, holds no `service.env`. It has a value for each Stack
+  key that the operations read. The conformance test keeps its Stack keys and writes the
   common keys `STACK`, `SOURCE_REPO` and `DEFAULT_BRANCH` for its copy.
 - **`sample/conformance.env`** holds the values of the sample that the conformance test cannot
   know, one `KEY=value` per line in the line format of `service.env`. It is parsed and never
@@ -424,7 +495,10 @@ asserts its exit status and its output.
   names no Stack. For each Stack it checks the manifest: the four keys and no other, the optional
   operations match the scripts that exist, and `CONTRACT_VERSION` is the version of the core.
   It then copies the sample repository into a temp folder, commits it, pushes it to a bare
-  origin, and writes a project folder for it. Through the entry points it asserts: `build.sh`
+  origin, and writes a project folder for it. Through the entry points it asserts: `detect`
+  (a dry run of `new-project` with `--stack`) accepts the copy, gives a value line for each key
+  of `SERVICE_ENV_KEYS` and writes no file in it; `detect` refuses an empty repository with exit
+  `1`; `build.sh`
   exits `0` and ends with `build: passed`; `test.sh` exits `0` and its total line shows one
   test or more; `test.sh` with `TEST_SELECTOR` of the sample exits `0` and its total line shows
   one test or more; `check.sh` before `build.sh` exits `3` and names `build.sh`; `check.sh` after
@@ -448,6 +522,11 @@ asserts its exit status and its output.
   and a `stop` that stops only the service of its own project. It needs no JDK,
   and it names no real Stack. `MS_KIT_STACKS_DIR` moves the Stack folder for the kit tests only,
   as `MS_KIT_PROJECTS_DIR` moves the projects folder. It is not a user setting.
+- **The test of `new-project`,** `.agents/skills/new-project/scripts/test-new-project.sh`, writes
+  stub Stacks and tests the selection: one Stack accepts, none accepts, two accept, `--stack`,
+  one repository as two services of two Stacks, and each case of a Stack that cannot answer. It
+  also tests the files that `new-project` writes, and the `service.env` from the common values and
+  the value lines of `detect`. It names no real Stack.
 - **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core
   (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack. It
   needs git and no JDK.
@@ -462,6 +541,7 @@ root of the harness:
 ```bash
 bash kit/scripts/test-dispatch.sh
 bash kit/scripts/test-check.sh
+bash .agents/skills/new-project/scripts/test-new-project.sh
 bash stacks/test-conformance.sh
 for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 ```

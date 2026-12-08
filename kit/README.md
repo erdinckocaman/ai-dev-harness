@@ -44,7 +44,7 @@ kit/
   regenerating-codebase.md   # how an agent regenerates a project's CODEBASE.md
   scripts/                   # build, test, run-local, set-version, run-suite, check (see scripts/README.md)
   acceptance-tests/          # hurl conventions: running and gating, assertion house style
-  examples/projects/sample-service/   # a complete service project to copy
+  examples/projects/sample-service/   # the example project that new-project copies (no service.env)
 ```
 
 The scripts work on the project folders under `projects/` of the harness:

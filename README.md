@@ -127,8 +127,10 @@ Clone the service repository on your machine. In a Claude Code session at the ro
 /new-project <path to the service repository>
 ```
 
-The skill creates `projects/<name>/` from the kit's example project and fills `service.env`
-from the repository. It leaves every change uncommitted for your review.
+The skill selects the Stack of the service (the one Stack that accepts the repository; name it
+with `--stack` when more than one accepts), creates `projects/<name>/` from the kit's example
+project, and fills `service.env` from the repository. It leaves every change uncommitted for your
+review.
 
 ### 7. Customize the copy
 

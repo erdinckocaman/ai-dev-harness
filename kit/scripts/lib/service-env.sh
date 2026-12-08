@@ -5,8 +5,9 @@
 # has parsed its arguments. The project is projects/<name>/ of the harness: the
 # --project value, or else the project whose folder holds the working directory.
 # MS_KIT_PROJECTS_DIR moves projects/, and MS_KIT_STACKS_DIR moves stacks/, for the
-# kit tests (kit/scripts/test-check.sh, kit/scripts/test-dispatch.sh) only; they are
-# not user settings, and the standards gate does not read them.
+# tests (kit/scripts/test-check.sh, kit/scripts/test-dispatch.sh, the conformance test,
+# and the test of new-project.sh) only; they are not user settings, and the standards
+# gate does not read them. new-project.sh reads them through this file too.
 # Each KEY that follows must have a value in service.env.
 #
 # The key set is closed. The common keys (STACK, SOURCE_REPO, DEFAULT_BRANCH) are read
