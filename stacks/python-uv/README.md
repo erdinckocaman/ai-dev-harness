@@ -208,7 +208,7 @@ an ADR with the rule ID.
 | Path | What it is |
 |---|---|
 | `manifest.env` | The manifest (`../CONTRACT.md`, "The manifest") |
-| `scripts/` | The operations; `scripts/lib/` holds the lookup of the tools, the record of the build output and the check tool |
+| `scripts/` | The operations; `scripts/lib/` holds the lookup of the tools, the record of the build output, the check tool, the reader of the XML report of pytest and the files of `version` |
 | `GUIDELINES.md` | The routing table of the rules of this Stack |
 | `guidelines/` | The sample rules of this Stack |
 | `checks/` | The values of the check: `requirements.txt` pins the check tool, `ruff.toml` configures it, `rule-ids.txt` maps its codes to the rule IDs. `checks/env/` is its environment, which `build` makes and git ignores |

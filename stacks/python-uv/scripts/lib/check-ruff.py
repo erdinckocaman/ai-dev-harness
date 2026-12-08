@@ -95,21 +95,21 @@ def main(argv):
     except ValueError as error:
         could_not_run(f"cannot read the report of ruff: {error}")
 
-    found, unmapped = [], []
+    mapped, unmapped = [], []
     for finding in findings:
         code = finding.get("code")
         line = f"{place(finding, root)}: {finding.get('message', '')} ({code})"
         if code in table:
-            found.append(f"{table[code]}  {line}")
+            mapped.append(f"{table[code]}  {line}")
         else:
             unmapped.append(line)
-    for line in found:
+    for line in mapped:
         print(line)
     for line in unmapped:
         print(f"no rule ID for this finding (the code is not in the table): {line}")
-    print(f"ruff: {len(found)} finding(s) of the rules"
+    print(f"ruff: {len(mapped)} finding(s) of the rules"
           + (f", {len(unmapped)} finding(s) with no rule ID" if unmapped else ""))
-    if found:
+    if mapped:
         return 1
     if unmapped:
         return 3

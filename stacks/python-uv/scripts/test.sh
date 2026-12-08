@@ -109,43 +109,11 @@ if [ ! -s "$report" ]; then
   stack_test_result "$pytest_status" 0 0 0 0
 fi
 
-# The interpreter of TOOLCHAIN reads the report, with -I: no file of the repository is imported.
-# It prints one line for each test module or class, a line for each failed test, and last the
-# totals: "totals <tests> <failures> <errors> <skipped>".
-summary="$("$python" -I -B - "$report" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-
-root = ET.parse(sys.argv[1]).getroot()
-suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-totals = [0, 0, 0, 0]
-rows = {}
-failed = []
-for suite in suites:
-    for i, key in enumerate(("tests", "failures", "errors", "skipped")):
-        totals[i] += int(suite.get(key, "0"))
-    for case in suite.iter("testcase"):
-        group = case.get("classname") or case.get("name", "")
-        row = rows.setdefault(group, [0, 0, 0, 0])
-        row[0] += 1
-        name = case.get("name", "")
-        place = group + "::" + name if case.get("classname") else group
-        if case.find("failure") is not None:
-            row[1] += 1
-            failed.append("  FAILED " + place)
-        if case.find("error") is not None:
-            row[2] += 1
-            failed.append("  ERROR  " + place)
-        if case.find("skipped") is not None:
-            row[3] += 1
-print("%-7s %-6s %-6s %-7s %s" % ("TESTS", "FAIL", "ERROR", "SKIPPED", "MODULE"))
-for group, row in rows.items():
-    print("%-7d %-6d %-6d %-7d %s" % (row[0], row[1], row[2], row[3], group))
-for line in failed:
-    print(line)
-print("totals %d %d %d %d" % tuple(totals))
-PY
-)" || stack_result test 3 "cannot read the XML report of pytest: $report"
+# The interpreter of TOOLCHAIN reads the report (lib/junit-report.py), with -I: no file of the
+# repository is imported. It prints one line for each test module or class, a line for each
+# failed test, and last the totals: "totals <tests> <failures> <errors> <skipped>".
+summary="$("$python" -I -B "$MS_KIT_STACK_DIR/scripts/lib/junit-report.py" "$report")" \
+  || stack_result test 3 "cannot read the XML report of pytest: $report"
 
 echo
 printf '%s\n' "$summary" | sed '$d'

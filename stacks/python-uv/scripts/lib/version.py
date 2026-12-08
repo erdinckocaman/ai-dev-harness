@@ -33,6 +33,8 @@ ARRAY_TABLE = re.compile(r"\s*\[\[\s*([^\[\]]+?)\s*\]\]\s*(#.*)?")
 # A version line: version = "<value>", with an optional comment. The groups keep each part of
 # the line that is not the value.
 VERSION_LINE = re.compile(r"(\s*version\s*=\s*)([\"'])([^\"']*)(\2.*)", re.DOTALL)
+# The name line of an entry of uv.lock: name = "<name>".
+NAME_LINE = re.compile(r"name\s*=\s*\"([^\"]*)\"")
 
 
 class Stop(Exception):
@@ -44,12 +46,15 @@ class Stop(Exception):
         self.reason = reason
 
 
-def load_text(path: str) -> str:
-    """Returns the text of a file, with its line ends as they are."""
+def load_text(path: str, missing: str | None = None) -> str:
+    """Returns the text of a file, with its line ends as they are. A missing file stops with the
+    reason missing, when it is given."""
     try:
         with open(path, encoding="utf-8", newline="") as file:
             return file.read()
     except OSError as error:
+        if missing is not None and isinstance(error, FileNotFoundError):
+            raise Stop(3, missing) from None
         raise Stop(3, f"cannot read {path}: {error.strerror}") from None
 
 
@@ -87,25 +92,44 @@ def table_of(line: str, table: str | None) -> str | None:
     return table
 
 
-def with_version(line: str, version: str) -> str:
-    """Returns a version line with a new value, and each other part as it was."""
-    match = VERSION_LINE.fullmatch(line)
-    return match.group(1) + match.group(2) + version + match.group(4)
-
-
-def edit_pyproject(text: str, version: str) -> str:
-    """Returns the text of pyproject.toml with the new version in the table [project]."""
-    lines = text.splitlines(keepends=True)
+def pyproject_blocks(lines: list[str]):
+    """Yields, for each line of pyproject.toml, the table that holds it."""
     table = None
-    found = []
-    for index, line in enumerate(lines):
+    for line in lines:
         table = table_of(line, table)
-        if table == "project" and VERSION_LINE.fullmatch(line):
-            found.append(index)
-    if len(found) != 1:
-        raise Stop(3, f"{PYPROJECT} cannot take the version: the table [project] has no line "
+        yield table
+
+
+def lock_blocks(lines: list[str]):
+    """Yields, for each line of uv.lock, "package <name>" when the line is in the [[package]]
+    entry of that name, else None."""
+    in_package = False
+    name = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("["):
+            in_package = ARRAY_TABLE.fullmatch(stripped) is not None and table_of(stripped, None) == "package"
+            name = None
+            yield None
+            continue
+        match = NAME_LINE.fullmatch(stripped) if in_package else None
+        if match:
+            name = match.group(1)
+        yield f"package {name}" if in_package and name is not None else None
+
+
+def edit_version(path: str, text: str, blocks, block: str, place: str, version: str) -> str:
+    """Returns the text with the new version on the one version line of the block. blocks gives
+    the block of each line; place names the block in the reason of a stop."""
+    lines = text.splitlines(keepends=True)
+    version_lines = [index for index, (line, line_block) in enumerate(zip(lines, blocks(lines)))
+                     if line_block == block and VERSION_LINE.fullmatch(line)]
+    if len(version_lines) != 1:
+        raise Stop(3, f"{path} cannot take the version: {place} has no line "
                    "version = \"<value>\" that set can edit; no file is changed")
-    lines[found[0]] = with_version(lines[found[0]], version)
+    index = version_lines[0]
+    match = VERSION_LINE.fullmatch(lines[index])
+    lines[index] = match.group(1) + match.group(2) + version + match.group(4)
     return "".join(lines)
 
 
@@ -115,41 +139,11 @@ def lock_entries(document: dict, name: str) -> list[dict]:
             if isinstance(package, dict) and package.get("name") == name]
 
 
-def edit_lock(text: str, name: str, version: str) -> str:
-    """Returns the text of uv.lock with the new version in the entry of the package name."""
-    lines = text.splitlines(keepends=True)
-    entry = False
-    found = []
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("["):
-            entry = ARRAY_TABLE.fullmatch(stripped) is not None and table_of(stripped, None) == "package"
-            entry_name = None
-            continue
-        if not entry:
-            continue
-        if re.fullmatch(r"name\s*=\s*\"([^\"]*)\"", stripped):
-            entry_name = re.fullmatch(r"name\s*=\s*\"([^\"]*)\"", stripped).group(1)
-        elif entry_name == name and VERSION_LINE.fullmatch(line):
-            found.append(index)
-    if len(found) != 1:
-        raise Stop(3, f"{LOCK} cannot take the version: the entry of {name} has no line "
-                   "version = \"<value>\" that set can edit; no file is changed")
-    lines[found[0]] = with_version(lines[found[0]], version)
-    return "".join(lines)
-
-
-def expected_pyproject(document: dict, version: str) -> dict:
-    """Returns the document of pyproject.toml with the new version and each other value."""
+def with_version(document: dict, holder, version: str) -> dict:
+    """Returns a copy of the document with the new version in the table that holder gives, and
+    each other value as it was."""
     expected = copy.deepcopy(document)
-    expected["project"]["version"] = version
-    return expected
-
-
-def expected_lock(document: dict, name: str, version: str) -> dict:
-    """Returns the document of uv.lock with the new version in the entry of the package name."""
-    expected = copy.deepcopy(document)
-    lock_entries(expected, name)[0]["version"] = version
+    holder(expected)["version"] = version
     return expected
 
 
@@ -169,18 +163,12 @@ def set_version(version: str, package: str) -> None:
     if not VERSION_WORD.fullmatch(version):
         raise Stop(2, f"not a version: '{version}'")
     name = normalized(package)
-    pyproject_text = load_text(PYPROJECT)
-    pyproject = parse(PYPROJECT, pyproject_text)
+    old = {PYPROJECT: load_text(PYPROJECT)}
+    pyproject = parse(PYPROJECT, old[PYPROJECT])
     static_version(pyproject)
-    try:
-        with open(LOCK, encoding="utf-8", newline="") as file:
-            lock_text = file.read()
-    except FileNotFoundError:
-        raise Stop(3, f"no {LOCK}: set writes the version in {PYPROJECT} and {LOCK}; "
-                   "no file is changed") from None
-    except OSError as error:
-        raise Stop(3, f"cannot read {LOCK}: {error.strerror}") from None
-    lock = parse(LOCK, lock_text)
+    old[LOCK] = load_text(LOCK, missing=f"no {LOCK}: set writes the version in {PYPROJECT} and "
+                          f"{LOCK}; no file is changed")
+    lock = parse(LOCK, old[LOCK])
     entries = lock_entries(lock, name)
     if len(entries) != 1:
         raise Stop(3, f"{LOCK} has {len(entries)} entries of the package {name} (PACKAGE_NAME "
@@ -189,12 +177,14 @@ def set_version(version: str, package: str) -> None:
     # Each edit is checked before a file is written: the new text gives the new version, and
     # each other value stays.
     texts = {
-        PYPROJECT: edit_pyproject(pyproject_text, version),
-        LOCK: edit_lock(lock_text, name, version),
+        PYPROJECT: edit_version(PYPROJECT, old[PYPROJECT], pyproject_blocks, "project",
+                                "the table [project]", version),
+        LOCK: edit_version(LOCK, old[LOCK], lock_blocks, f"package {name}",
+                           f"the entry of {name}", version),
     }
     expected = {
-        PYPROJECT: expected_pyproject(pyproject, version),
-        LOCK: expected_lock(lock, name, version),
+        PYPROJECT: with_version(pyproject, lambda document: document["project"], version),
+        LOCK: with_version(lock, lambda document: lock_entries(document, name)[0], version),
     }
     for path, text in texts.items():
         if parse(path, text) != expected[path]:
@@ -203,7 +193,7 @@ def set_version(version: str, package: str) -> None:
 
     changed: list[str] = []
     for path, text in texts.items():
-        if text != (pyproject_text if path == PYPROJECT else lock_text):
+        if text != old[path]:
             write_text(path, text, changed)
     if not changed:
         print(f"version already {version} — no change")
