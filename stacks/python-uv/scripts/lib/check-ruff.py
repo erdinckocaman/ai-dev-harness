@@ -6,11 +6,13 @@ The operation check (../check.sh) calls this script in the repository of the ser
 interpreter of the environment of the check tool. It reads the table of the rule IDs
 (../../checks/rule-ids.txt), runs ruff on the sources in the working folder with the
 configuration of the Stack only, and reads the JSON report of ruff. Each finding is one line:
-the rule ID, two spaces, the place (path:row:column), the reason with the code of ruff.
+the rule ID, two spaces, the place (path:row:column), the reason with the code of ruff. First it
+asks ruff for the list of the sources: a run with no source is not a pass.
 
 Exit status: 0 no finding; 1 a finding of a code of the table; 3 could not run: the table is not
-valid, ruff ended abnormally, its report cannot be read, or ruff reported a code that the table
-does not map (for example a file that ruff cannot parse) and no finding of the table.
+valid, ruff ended abnormally, its report cannot be read, ruff found no Python source, or ruff
+reported a code that the table does not map (for example a file that ruff cannot parse) and no
+finding of the table.
 """
 
 import json
@@ -59,31 +61,40 @@ def place(finding, root):
     return f"{path}:{location['row']}:{location.get('column', 0)}"
 
 
+def run_ruff(command):
+    """Run ruff check on the working folder; return its standard output."""
+    try:
+        run = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    except OSError as error:
+        could_not_run(f"cannot run {command[0]}: {error}")
+    if run.returncode not in (0, 1):
+        could_not_run(f"ruff ended abnormally: exit {run.returncode} (see the lines of ruff above)")
+    return run.stdout
+
+
 def main(argv):
     if len(argv) != 4:
         could_not_run("usage: check-ruff.py <ruff> <configuration file> <table of the rule IDs>")
     ruff, config, table_path = argv[1:]
     table = read_table(table_path)
-    command = [
-        ruff, "check", ".",
-        "--config", config,
+    root = os.path.realpath(os.getcwd())
+    base = [ruff, "check", ".", "--config", config, "--no-cache"]
+
+    # ruff passes (exit 0) when it finds no source. check does not: nothing to check.
+    if not run_ruff(base + ["--show-files"]).strip():
+        could_not_run(f"no Python source in {root}: ruff found no *.py or *.pyi file outside "
+                      "the folders that checks/ruff.toml excludes; nothing to check")
+
+    report = run_ruff(base + [
         "--select", ",".join(table),
         "--ignore-noqa",
-        "--no-cache",
         "--output-format", "json",
-    ]
+    ])
     try:
-        run = subprocess.run(command, stdout=subprocess.PIPE, text=True)
-    except OSError as error:
-        could_not_run(f"cannot run {ruff}: {error}")
-    if run.returncode not in (0, 1):
-        could_not_run(f"ruff ended abnormally: exit {run.returncode} (see the lines of ruff above)")
-    try:
-        findings = json.loads(run.stdout or "[]")
+        findings = json.loads(report or "[]")
     except ValueError as error:
         could_not_run(f"cannot read the report of ruff: {error}")
 
-    root = os.path.realpath(os.getcwd())
     found, unmapped = [], []
     for finding in findings:
         code = finding.get("code")

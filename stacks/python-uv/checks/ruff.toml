@@ -6,6 +6,12 @@
 # PY-1: a line has 88 characters or fewer.
 line-length = 88
 
-# The sources: each Python file of the repository. ruff skips the files that git ignores and the
-# folders of its default exclude list, the environment .venv/ among them.
+# The sources: each Python file of the repository, from its root.
 include = ["*.py", "*.pyi"]
+# The ignore files of the repository (.gitignore, .ignore, .git/info/exclude) and the global
+# ignore file of git have no effect: they belong to the service, and they could hide a source.
+respect-gitignore = false
+# The folders that are never a source: the default exclude list of ruff (.git, .venv, venv,
+# build, dist, the caches of the tools, and more), and the environment of the service, .venv/,
+# named here so that it stays excluded also when the default list changes.
+extend-exclude = [".venv"]

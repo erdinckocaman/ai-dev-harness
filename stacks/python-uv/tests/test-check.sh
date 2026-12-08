@@ -7,8 +7,9 @@
 # - each stack-check rule of the guideline has a code in checks/rule-ids.txt, and each code of
 #   the table maps to exactly one rule ID;
 # - check reads each source, not only the changed files: a committed violation is reported;
-# - a configuration of ruff in the repository, and a suppression comment in a source file, have
-#   no effect;
+# - a configuration of ruff in the repository, an ignore file of the repository, and a
+#   suppression comment in a source file, have no effect;
+# - a repository with no Python source is "could not run", not a pass;
 # - with no build output, with stale build output (a changed pyproject.toml or uv.lock), or with
 #   no check tool, check runs nothing: exit 3, and the output names build.sh;
 # - a changed source file needs no new build;
@@ -256,6 +257,28 @@ expect_line "a line comment noqa with a code has no effect" '^PY-2  src/text_too
 expect_line "a file comment ruff: noqa has no effect" '^PY-2  src/text_tools/noqa_file\.py:2:'
 expect_line "a file comment flake8: noqa has no effect" '^PY-2  src/text_tools/noqa_flake8\.py:2:'
 expect_line "a range comment ruff: disable has no effect" '^PY-2  src/text_tools/noqa_range\.py:2:'
+reset_repo sample
+
+# An ignore file of the repository: .gitignore, .ignore and .git/info/exclude, each of which
+# ignores each Python file. ruff obeys them by default; check does not.
+for file in .gitignore .ignore .git/info/exclude; do
+  reset_repo sample
+  seed "$tmp/sample"
+  printf '\n*.py\n' >> "$tmp/sample/$file"
+  run sample
+  expect "the ignore file $file of the repository has no effect" 1 "check: failed"
+  expect_line "with $file, the seeded violation of PY-3 is reported" '^PY-3  src/text_tools/bare_except\.py:'
+  git_in "$tmp/sample" checkout -q -- .gitignore
+  rm -f "$tmp/sample/.ignore"
+  sed '$d' "$tmp/sample/.git/info/exclude" > "$tmp/exclude" && cat "$tmp/exclude" > "$tmp/sample/.git/info/exclude"
+done
+reset_repo sample
+
+# A repository with no Python source: nothing to check is could not run, not a pass.
+find "$tmp/sample" -path "$tmp/sample/.venv" -prune -o -name '*.py' -type f -exec rm -f {} +
+run sample
+expect "a repository with no Python source is could not run, not a pass" 3 \
+  "no Python source" "check: could not run"
 reset_repo sample
 
 # --- The build output -------------------------------------------------------------------------
