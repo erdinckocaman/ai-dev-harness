@@ -1,11 +1,15 @@
 # Runs the test scripts of the starter on every push and pull request, in two jobs.
 #
 # - macos: every test script, with /bin/bash (bash 3.2) and the BSD tools.
-# - linux: every test script, with the GNU tools. The job runs in a container that holds the
-#   tools of the harness core (bash, git and the GNU tools; its first step installs python3,
-#   which the standards gate needs) and the toolchain that TOOLCHAIN in the manifest of each
-#   Stack states, and no other tool of a Stack. An operation that needs a tool outside
-#   TOOLCHAIN then fails this job. Keep the image in step with TOOLCHAIN.
+# - linux: every test script, with the GNU tools. The job runs in one container that holds the
+#   tools of the harness core (bash, git and the GNU tools; a setup step installs python3, which
+#   the standards gate needs) and the union of the toolchains that TOOLCHAIN in the manifest of
+#   each Stack states, and no other tool of a Stack: the JDK and Maven come with the image; uv
+#   and a Python interpreter come from setup steps. An operation that needs a tool outside
+#   TOOLCHAIN then fails this job. Keep the image and the setup steps in step with TOOLCHAIN.
+#
+# Both jobs hold the same tools. A setup step can download an interpreter; an operation never
+# does.
 #
 # The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders
 # and the routes. Every test step runs, also after a failed one, so one run reports every
@@ -45,6 +49,16 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/apache-maven-$version/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/apache-maven-$version/bin/mvn" -v
+
+      # TOOLCHAIN pins uv:0.13 and python:3.14. This step installs that uv first on PATH, and the
+      # interpreter as one that uv manages. Keep the versions in step with TOOLCHAIN.
+      - name: Install uv 0.13 and Python 3.14
+        run: |
+          curl -LsSf --retry 5 https://astral.sh/uv/0.13.13/install.sh \
+            | env UV_UNMANAGED_INSTALL="$RUNNER_TEMP/uv" sh
+          echo "$RUNNER_TEMP/uv" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/uv/uv" python install 3.14
+          "$RUNNER_TEMP/uv/uv" --version
 
       - name: Standards gate
         if: ${{ !cancelled() }}
@@ -100,7 +114,8 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     container:
-      # JDK 21 and Maven 3.9 (TOOLCHAIN), with bash, git and the GNU tools.
+      # JDK 21 and Maven 3.9 (TOOLCHAIN), with bash, git, curl and the GNU tools. No image holds
+      # the tools of each toolchain; the steps below add uv and Python.
       image: maven:3.9-eclipse-temurin-21
       # An init process reaps each process that loses its parent. Without it, a Service that
       # run-local.sh --stop killed stays a zombie of the container, and stop sees it as running.
@@ -132,6 +147,16 @@ jobs:
       - name: Install python3
         run: |
           command -v python3 || { apt-get update && apt-get install -y --no-install-recommends python3; }
+
+      # TOOLCHAIN pins uv:0.13 and python:3.14. This step installs that uv on PATH, and the
+      # interpreter as one that uv manages. The python3 of the step above is the one of the
+      # harness core, and does not meet the pin. Keep the versions in step with TOOLCHAIN.
+      - name: Install uv 0.13 and Python 3.14
+        run: |
+          curl -LsSf --retry 5 https://astral.sh/uv/0.13.13/install.sh \
+            | env UV_UNMANAGED_INSTALL=/usr/local/bin sh
+          uv python install 3.14
+          uv --version
 
       - name: Standards gate
         if: ${{ !cancelled() }}
