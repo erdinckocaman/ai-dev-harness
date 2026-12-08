@@ -56,9 +56,12 @@ and the lock file of the service pins pytest. `build` installs both.
 - A missing tool, and a tool that does not meet its pin, are "could not run": exit `3`. The
   output of `build` names the uv, the interpreter and the check tool that it used.
 - The scripts ignore each variable of uv in the environment of the caller that changes the
-  interpreter, the place of the environment, or what uv installs (for example
-  `UV_PROJECT_ENVIRONMENT`, `UV_FROZEN`, `UV_NO_DEV`). The list is in
-  `scripts/lib/toolchain.sh`.
+  interpreter, the place of the environment, or what uv installs. `scripts/lib/toolchain.sh`
+  unsets `UV_PYTHON`, `UV_SYSTEM_PYTHON`, `UV_MANAGED_PYTHON`, `UV_NO_MANAGED_PYTHON`,
+  `VIRTUAL_ENV`, `UV_PROJECT`, `UV_PROJECT_ENVIRONMENT`, `UV_WORKING_DIR`, `UV_FROZEN`,
+  `UV_LOCKED`, `UV_NO_SYNC`, `UV_NO_DEV`, `UV_NO_DEFAULT_GROUPS`, `UV_NO_EDITABLE`,
+  `UV_NO_INSTALL_PROJECT` and `UV_NO_INSTALL_LOCAL`, and sets `UV_PYTHON_DOWNLOADS=never`.
+  `scripts/test.sh` also unsets `PYTEST_ADDOPTS`.
 
 ## The build output
 
@@ -78,6 +81,20 @@ is not current. `build` makes no distribution file: no wheel and no source archi
   exit `3` and name `build.sh`.
 - **The first build needs the network,** or a cache of uv that holds the packages: uv gets the
   packages of `uv.lock`, the build backend of the project, and the check tool.
+
+## The operations
+
+The header of each script in `scripts/` states its arguments and its steps. The sections below
+give the details of `test`, `check` and `version`.
+
+| Operation | What it runs | Where it differs from the contract default |
+|---|---|---|
+| `detect` | awk on `pyproject.toml`, and `git check-ignore` for `.venv/` | Needs no tool of `TOOLCHAIN` |
+| `build` | `uv sync --locked`, then the environment of ruff in `checks/env/` when it is not current | No `uv.lock` is exit `3`, as no `pyproject.toml` is. A `uv.lock` that does not match `pyproject.toml` is exit `1`. No distribution file |
+| `test` | `.venv/bin/pytest` with an XML report | Requires the build output: it does not build. A selector is a pytest node ID; a selector that starts with `-` or `@` is exit `2`. An internal error of pytest is exit `3` |
+| `check` | ruff, with `checks/ruff.toml` and the codes of `checks/rule-ids.txt` | A changed source file does not make the build output stale. A code with no rule ID is exit `3` |
+| `version` | `scripts/lib/version.py` with the interpreter of the pin; no uv command | Two version files: `pyproject.toml` and the entry of the project in `uv.lock`. The self-check reads the version fields, not a text search |
+| `start`, `stop` | Not supplied | `run-local.sh` exits `2`: the Stack has no `start`. A project folder of this Stack has no `acceptance-tests/` |
 
 ## The operation `test`
 
@@ -138,6 +155,25 @@ A service of this Stack holds its version in two files: `version` in the table `
 - **After a `set`, the build output is stale:** `pyproject.toml` changed. `test` and `check`
   exit `3` until you run `build.sh` again. `build` accepts the `uv.lock` that `set` wrote.
 
+## The choices of this Stack
+
+The contract leaves these points to a Stack. This Stack made these choices:
+
+- **The name is `python-uv`:** one language and one build tool. Another build tool for Python is
+  another Stack.
+- **The check tool belongs to the Stack, and the test tool belongs to the service.** The Stack
+  pins ruff in `checks/requirements.txt`. The `uv.lock` of the service pins pytest.
+- **Only `pyproject.toml` and `uv.lock` make the build output stale,** and a new `TOOLCHAIN`.
+  A source change does not: the project is installed in editable mode.
+- **`test` requires the build output.** It never runs `uv sync`, so a test run never changes
+  the environment.
+- **A suppression comment has no effect on `check`.** A deviation from a rule is an ADR with the
+  rule ID.
+- **No `start` and no `stop`.** A service of this Stack is a library or a command-line tool,
+  with no HTTP contract.
+- **Out of the shape:** a uv workspace of more than one project, a version that the build
+  computes, a type check, a format check and a distribution file.
+
 ## The rules
 
 `guidelines/python-coding-conventions.md` holds five sample rules, PY-1 to PY-5. Three have the
@@ -163,5 +199,5 @@ an ADR with the rule ID.
 | `checks/` | The values of the check: `requirements.txt` pins the check tool, `ruff.toml` configures it, `rule-ids.txt` maps its codes to the rule IDs. `checks/env/` is its environment, which `build` makes and git ignores |
 | `gate-routes.txt` | The routes of this Stack for the standards gate |
 | `CODEBASE-NOTES.md` | The codebase map notes |
-| `sample/` | The sample repository, a small library, and its `service.env` |
+| `sample/` | `repo/`, the sample repository, a small library; `service.env`, its `service.env`; `conformance.env`, the values of the sample for the conformance test (`TEST_SELECTOR`, `CHECK_RULE`); `violation/`, the seeded violation of PY-2 |
 | `tests/` | The tests of this Stack, through the entry points: `for test in tests/test-*.sh; do bash "$test"; done` |

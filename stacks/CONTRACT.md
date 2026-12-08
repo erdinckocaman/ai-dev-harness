@@ -19,11 +19,13 @@ point.
 stacks/<stack>/
   manifest.env        the manifest: only what a script cannot say
   README.md           what the Stack is: the service shape that it requires, its keys of
-                      service.env, its toolchain, and where each of its operations differs;
-                      the neutral documents point here; mandatory
+                      service.env, its toolchain and its lookup, its build output and when it
+                      is stale, and where each of its operations differs; the neutral
+                      documents point here; mandatory
   scripts/<op>.sh     one executable script for each operation of the Stack
   scripts/lib/        optional: the helpers that the scripts of the Stack share
-  checks/             optional: the check tools of the Stack and their values (see "check")
+  checks/             optional: the check tools of the Stack and their values (see "check");
+                      the build output of the check tools stays here, and git ignores it
   sample/repo/        the sample repository (see "The sample repository")
   sample/service.env  the service.env of the sample repository, and the example service.env of
                       the Stack: the example project of the kit holds none
@@ -97,6 +99,10 @@ Stack for it. The script of the `new-project` skill calls it to select the Stack
 - **A Stack answers only for itself.** Its `detect` does not know the other Stacks, and accepts
   each repository that is a service of its own shape. A repository of the right kind that does not
   fit the shape is accepted, with findings.
+- **`detect` needs no tool of `TOOLCHAIN`.** It reads the repository with the tools of the
+  harness core only (see "The toolchain"). Reason: `new-project` runs the `detect` of each
+  Stack. A `detect` that needs a missing tool cannot answer, and the selection then stops for a
+  person who uses only another Stack.
 
 `new-project` writes `service.env` from the common values that it finds itself (`SOURCE_REPO`,
 the path of the repository; `DEFAULT_BRANCH`, from `origin/HEAD`), the `STACK` value, and the
@@ -120,7 +126,8 @@ kit/scripts/build.sh [--project <name>] [--repo <path>]
   result line (see "The result line"): `build: passed`, `build: failed: <reason>` or
   `build: could not run: <reason>`.
 - **Exit status:** `0` built; `1` the build failed; `3` could not run (a missing tool, a tool
-  that does not meet its pin, no build file in the repository).
+  that does not meet its pin, no build file or no lock file that the Stack requires in the
+  repository).
 
 ### `test`
 
@@ -130,12 +137,21 @@ kit/scripts/build.sh [--project <name>] [--repo <path>]
 kit/scripts/test.sh [--project <name>] [--repo <path>] [--] [<selector>...]
 ```
 
-- **Arguments:** zero or more selectors. With no selector, the full suite runs: each kind of
-  test that the build of the service runs. With selectors, only the selected tests run. The entry
-  point gives each argument to the Stack, in order; put a selector that starts with `-` after
-  `--`.
+- **Arguments:** zero or more selectors. With no selector, the full suite runs: each test that
+  the service states as its suite, through its build or through the configuration of its test
+  tool. With selectors, only the selected tests run. The entry point gives each argument to the
+  Stack, in order; put a selector that starts with `-` after `--`.
 - **Selectors:** the form of a selector belongs to the Stack. The header of `scripts/test.sh` of
-  the Stack states it. A selector of the wrong form is a usage error, exit `2`.
+  the Stack states it. A selector of the wrong form is a usage error, exit `2`. A selector that
+  the test tool can read as an option or as a file of arguments is of the wrong form: no option
+  of the caller reaches the test tool. A `--` does not stop each test tool from reading options,
+  so the Stack refuses these forms itself, and the header of `scripts/test.sh` names them.
+- **The build output.** `test` builds what it needs, or it requires the build output of
+  `build`. With the second choice, no build output and stale build output are "could not run":
+  exit `3`, and the result line names `build.sh`. The README of the Stack states the choice.
+- **The configuration of the test tool in the repository stays in effect.** It belongs to the
+  service, for example the folders of its tests. This differs from `check`, which ignores the
+  configuration of the repository (see "`check`").
 - **Output:** the Stack chooses the lines before the last one. They name the tools, give a line
   for each test class or file, and name each failed test. The last line is the **total line**,
   in this fixed form for each Stack:
@@ -156,7 +172,8 @@ kit/scripts/test.sh [--project <name>] [--repo <path>] [--] [<selector>...]
   ran**: a selector with no match, and a run where each test was skipped, are failures, not
   passes; `2` a selector of the wrong form;
   `3` could not run (a missing tool, a tool that does not meet its pin, no build file in the
-  repository).
+  repository, or, for a Stack that requires the build output, no build output or stale build
+  output).
 
 ### `check`
 
@@ -166,7 +183,7 @@ kit/scripts/test.sh [--project <name>] [--repo <path>] [--] [<selector>...]
 kit/scripts/check.sh [--project <name>] [--repo <path>]
 ```
 
-- **Precondition:** `build` ran, and no source changed since. `check` never builds. With no
+- **Precondition:** `build` ran, and its build output is not stale. `check` never builds. With no
   build output, or with stale build output, the Stack check runs none of its checks: it exits
   `3`, and its result line names `build.sh`. What the build output is, and when it is stale,
   belongs to the Stack. The check tools of a Stack are build output too: `build` makes them.
@@ -182,6 +199,10 @@ kit/scripts/check.sh [--project <name>] [--repo <path>]
     Stack folder. A check that reads the changed files lists them with the helpers of the kit
     (`changes_files`, `changes_old_files`, see "The helpers of the kit"). The Stack holds no git
     logic of its own.
+- **The values of the Stack only.** The check of the Stack runs its tools with the values in the
+  Stack folder (harness ADR-0005). A configuration of a check tool in the repository of the
+  service, and a suppression comment in a source file, have no effect. A service that must
+  deviate from a rule records an ADR with the rule ID (`standards/GUIDELINES.md`).
 - **The finding line.** Each finding is one line that starts with the rule ID of the guideline
   that it breaks, then two spaces, then the place and the reason. A check of a Stack that has
   no rule (an opt-in check of a service) starts its lines with a fixed upper-case name instead,
@@ -191,6 +212,10 @@ kit/scripts/check.sh [--project <name>] [--repo <path>]
   JAVA-1  src/main/java/com/example/orders/service/OrderService.java:14: Line is longer than 120 characters (found 144).
   CORE-11  fdd107f "Added a property file": not <type>(<scope>): <subject>, type one of feat|fix|...
   ```
+
+  The Stack maps each finding of its tools to one rule ID, or to the fixed name of an opt-in
+  check. A finding that the Stack cannot map is never dropped and never a pass: the check could
+  not run.
 
 - **Output:** the Stack chooses its lines before the last one, for example one section for each
   of its checks. The last line of the Stack script is its result line (see "The result line").
@@ -204,7 +229,7 @@ kit/scripts/check.sh [--project <name>] [--repo <path>]
 
 - **Exit status of the Stack script:** `0` no violation; `1` a violation; `2` an argument;
   `3` the precondition does not hold, or no violation and a check could not run (a missing
-  tool).
+  tool, a tool that stopped abnormally, a finding with no rule ID).
 - **Exit status of `check.sh`:** `1` when either check found a violation, also when the other
   one could not run; else `3` when either check could not run; else `0`. A Stack script that
   exits `2`, or exits with a status outside the contract, could not run. `check.sh` itself
@@ -230,14 +255,20 @@ kit/scripts/set-version.sh [--project <name>] [--repo <path>] bump [patch|minor|
   acts. The entry point gives the act as the first argument:
   - `version.sh read` prints the current version, as the files of the service hold it. On a
     success the output is exactly one line, the version, and nothing else: it is the value,
-    not a result line. When the Stack cannot read the version, the last line is the result
-    line `version: could not run: <reason>`, exit `3`.
+    not a result line: also no line that names the tools. A Stack that names its tools in the
+    output of each script prints those lines in `read` only on a failure, before the result
+    line. When the Stack cannot read the version, the last line is the result line
+    `version: could not run: <reason>`, exit `3`.
   - `version.sh set <version>` sets the version in each file that holds it, and then checks its
-    own edit (the self-check): no file holds the old version, and a read gives the new one.
+    own edit (the self-check): no version field of the service holds the old version, and a
+    read gives the new one. A text search for the old version is not sufficient in each file: a
+    lock file can hold a dependency with the same version as the service.
     The Stack lists the changed files, or says that each file already holds the version. The
     last line is the result line. The entry point calls `set` also when the target is the
     current version: a file can drift from the others, and `set` corrects it. When a file
-    cannot take the version, `set` changes no file and exits `3`.
+    cannot take the version, `set` changes no file and exits `3`. `set` edits the version
+    files only: it needs no network, and it does not change the build output. After a `set`,
+    the build output can be stale, and `test` and `check` then say so.
 
   The strict form is not the business of the Stack: the entry point gives `set` a strict
   version only. A Stack can still refuse a version that its own files cannot take, with exit
@@ -254,7 +285,8 @@ kit/scripts/set-version.sh [--project <name>] [--repo <path>] bump [patch|minor|
 - **Exit status of the Stack script:** `read`: `0` read; `2` a wrong argument, or a Stack key
   that the read needs has no value; `3` could not run (no build file, no version in it).
   `set`: `0` set, or each file already holds the version; `1` a write or the self-check failed;
-  `2` a wrong argument; `3` could not run, and no file changed.
+  `2` a wrong argument, or a Stack key that the set needs has no value; `3` could not run, and
+  no file changed.
 - **Exit status of `set-version.sh`:** the status of the Stack script, and in addition: `2`
   for a wrong form of the arguments; `3` for a current version that is not strict, and for a
   `read` that exits `0` with an output that is not one line; `1` when the second read does
@@ -366,17 +398,30 @@ an unknown or a missing key, has a value of the wrong form, or states another co
 ## The toolchain
 
 `TOOLCHAIN` lists each tool that an operation of the Stack needs, with its pin, the version
-that the Stack supports. The tools of the harness core (bash, git, the BSD or the GNU tools) are
-not in the list.
+that the Stack supports. The tools of the harness core are not in the list: bash, git, the BSD
+or the GNU tools, and `python3` for the standards gate (`README.md`, "Install the tools"). The
+core fixes no version of `python3` (macOS has 3.9). A Stack script that needs a module of a
+given Python version lists the interpreter in `TOOLCHAIN`; `detect` reads its files with the
+text tools of the core (see "`detect`").
 
 - **A tool version meets the pin** when it is the pin, or when it starts with the pin and a
   dot. The pin `21` is met by `21` and `21.0.10`, and not by `210` or `17.0.1`. The pin
   `3.9` is met by `3.9.15`.
 - **A missing tool, and a tool that does not meet its pin, are "could not run":** exit `3`,
   with the reason in the result line. The operation never runs with another version.
+- **No operation downloads a tool of `TOOLCHAIN`.** It finds the tool on the machine, or it
+  could not run. An operation can download the packages of the service and of the check tools of
+  the Stack, for example on the first build. When a tool downloads by default (for example an
+  interpreter), the Stack script turns the download off.
+- **The environment of the caller.** A variable of a tool can change what the tool does: it can
+  move the build output, turn off the check of a lock file, or add options to the test tool. A
+  Stack script can unset such a variable before it runs the tool. The README of the Stack names
+  the variables that its scripts unset.
 - **The list is complete.** The Linux job of the CI runs in a container that holds only the
-  tools of the harness core and the tools of `TOOLCHAIN` (see "Tests"). An operation that
-  needs a tool outside the list fails there.
+  tools of the harness core and the tools of the `TOOLCHAIN` of each Stack (see "Tests"). An
+  operation that needs a tool outside each list fails there. With more than one Stack, the
+  container holds the union of the lists. Thus an operation that uses a tool of the list of
+  another Stack still passes the CI: the CI proves each list against the union, not alone.
 - **Where a Stack finds a tool** is its own decision. The order of the lookup is the same on
   Linux and macOS; a system can only add a last step. The header of the Stack scripts states
   the order.
@@ -506,7 +551,9 @@ against a copy of it, so the sample must pass each operation: it builds, and its
 
 ## Adding a Stack
 
-A new Stack is one new folder. Do the steps in this order, from the root of the harness:
+A new Stack is one new folder. Do the steps in this order, from the root of the harness. The
+second Stack of the starter followed them; its README is an example of a small Stack with no
+`start`.
 
 1. **Name the Stack.** Make the folder `stacks/<stack>/`. The name has lowercase letters, digits
    and hyphens. Choose a name that no file of the harness holds as a word: after the steps, only
@@ -514,7 +561,11 @@ A new Stack is one new folder. Do the steps in this order, from the root of the 
 2. **Write `manifest.env`** with the four keys (see "The manifest"). `CONTRACT_VERSION` is the
    version at the top of this document. List `start stop` in `OPTIONAL_OPERATIONS` only when the
    Stack supplies both. List each key of `service.env` that the scripts read in
-   `SERVICE_ENV_KEYS`, and each tool with its pin in `TOOLCHAIN`.
+   `SERVICE_ENV_KEYS`, and each tool with its pin in `TOOLCHAIN`. Write `scripts/detect.sh` of
+   step 3 in the same change, and make it executable: with a manifest and no executable
+   `detect.sh`, the Stack cannot answer, and `new-project` with no `--stack` stops for each
+   repository (see "How a Stack is selected"). Never commit a Stack folder with no executable
+   `detect.sh`.
 3. **Write the scripts** in `scripts/`: `detect.sh`, `build.sh`, `test.sh`, `check.sh` and
    `version.sh`, and `start.sh` with `stop.sh` for the optional pair. Make each one executable.
    Each script follows the section of its operation above: the arguments, the output, the last
@@ -522,28 +573,68 @@ A new Stack is one new folder. Do the steps in this order, from the root of the 
    line, the pins, the changed files and the wait for a started service (see "The helpers of the
    kit"). State the arguments and the steps of each script in its header. Write for bash 3.2,
    with the BSD tools and the GNU tools.
+   - `detect.sh` needs no tool of `TOOLCHAIN`: it reads the repository with the text tools of
+     the harness core (see "`detect`").
+   - The other scripts find their tools as "The toolchain" says: they never download a tool of
+     `TOOLCHAIN`, and the order of the lookup is the same on Linux and macOS.
+   - Decide what the build output is and when it is stale, and if `test` builds or requires the
+     build output (see "`test`").
 4. **Write the rules.** Put the rules of the Stack in `guidelines/*.md`, each with a rule ID that
-   no other file of the copy uses, and the tag `stack-check` or `review`. Write the routing table
-   `GUIDELINES.md`, and `gate-routes.txt` (also with no row). A route names a guideline of this
-   folder or of the common tree. Put the check tools and their values in `checks/`.
+   no other file of the copy uses, and the tag `stack-check` or `review`. When the Stack has
+   guidelines, write the routing table `GUIDELINES.md`. Write `gate-routes.txt` in each case, also
+   with no row. A route names a guideline of this folder or of the common tree.
+   - **How a pattern matches.** The gate matches a pattern against the absolute path of the
+     edited file, and `*` matches `/` too (the header of `../standards/gate-routes.txt`). Thus a
+     pattern of a file name only never matches: write `*/test_*.py`, not `test_*.py`.
+   - **The check.** Put the check tools and their values in `checks/`. The build output of the
+     check tools stays in the Stack folder, and git ignores it: `build` makes it, and `check`
+     never does. The check uses the values of the Stack only (see "`check`").
+   - **A rule with the tag `stack-check` gets its check in the same change**
+     (`../docs/customizing.md`). When the work is done in slices, keep the rules and their check
+     on one branch until the merge.
 5. **Write `README.md` and `CODEBASE-NOTES.md`** (see "The Stack folder").
 6. **Add the sample** (see "The sample repository"): `sample/repo/`, `sample/service.env`,
    `sample/conformance.env` and `sample/violation/`.
-7. **Add the tests of the Stack** in `tests/`, for what the conformance test cannot know.
-8. **Give the CI the toolchain.** The Linux job of `.github/workflows/test.yml` runs in a
-   container that must hold the tools of `TOOLCHAIN` of each Stack, and the macOS job installs
-   them. This is the one change outside the folder, and it names tools, not the Stack.
-9. **Run the checks and the tests:**
+   - The seeded violation breaks only the rule of `CHECK_RULE`. The conformance test looks only
+     for one line that starts with `CHECK_RULE`, so a second broken rule does not show. Run
+     `check.sh` on the seeded violation one time, and read each finding line.
+   - `TEST_SELECTOR` needs the `test` script, and `CHECK_RULE` needs the rules and the
+     `check` script. When the work is done in slices, add each key with its operation. Until an
+     operation exists, its blocks of the conformance test fail; the blocks of the manifest, the
+     documents, `detect` and `run-local.sh` pass first.
+7. **Add the tests of the Stack** in `tests/`, for what the conformance test cannot know (see
+   "Tests"). Test the routes of the Stack through the standards gate, in a throwaway harness
+   that holds the routes and the guidelines of each Stack folder: then the test also proves that
+   no edit requires a guideline of another Stack.
+8. **Give the CI the toolchain.** Each job of `.github/workflows/test.yml` must hold the tools of
+   `TOOLCHAIN` of each Stack: the Linux job through the image of its container or through setup
+   steps, and the macOS job through setup steps. Keep the versions in step with `TOOLCHAIN`. The
+   workflow names tools, not the Stack. A setup step can download a tool; an operation never
+   does.
+9. **Run the checks and the tests.** `scripts/check-stacks.sh` reads only the files that git
+   tracks. Thus first add the new folder to the index, else the check does not read the files of
+   the folder:
 
    ```bash
+   git add stacks/<stack>
    bash scripts/check-stacks.sh
    bash standards/check-routes.sh
    bash stacks/test-conformance.sh
    for test in stacks/<stack>/tests/test-*.sh; do bash "$test"; done
    ```
 
-   The Stack is complete when the conformance test passes. A service names the Stack with
+   Then run each test of "Tests": a new Stack must not make a test of a neutral part fail. The
+   Stack is complete when the conformance test passes. A service names the Stack with
    `STACK=<stack>` in its `service.env`; `new-project` writes it.
+
+**The changes outside the folder.** The CI (step 8) is the one change outside its folder that each
+new Stack needs. Each other change outside the folder is a defect of the contract or of a neutral
+part: this document, a neutral entry point, the skill `new-project`, a test of a neutral part.
+Repair the neutral part with a test at its seam, keep it free of the name of the Stack, and record
+the change with its reason. The second Stack of the starter needed two such repairs: `new-project`
+writes no acceptance test folder for a Stack with no `start`, and this document got the
+statements that the steps above lack. A repair that changes the meaning of the contract for an
+existing Stack is a decision of the owner, not of the author of a Stack.
 
 ## Tests
 
@@ -593,7 +684,10 @@ asserts its exit status and its output.
   needs git and no JDK.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
-  the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`.
+  the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`, in a throwaway
+  harness with the routes and the guidelines of each Stack folder, and names no other Stack. A
+  test that starts a service holds a port of the machine: two runs of it at the same time on one
+  machine fail, so run such a test once at a time.
 - **The Stack folder check,** `scripts/check-stacks.sh`, fails when a file that git tracks
   outside the folder of a Stack holds the name of the Stack as a whole word, also a file of
   another Stack. The decision records (`docs/adr/`, `projects/<name>/docs/adr/`) and the
@@ -606,11 +700,14 @@ asserts its exit status and its output.
   route file. It names no real Stack.
 
 The CI runs each of them in two jobs, on each push and each pull request: a macOS job with bash
-3.2 and the BSD tools, and a Linux job with the GNU tools. The Linux job runs in a container that
-holds only the tools of the harness core and the tools of `TOOLCHAIN`. Run the tests from the
-root of the harness:
+3.2 and the BSD tools, and a Linux job with the GNU tools. The Linux job runs in one container
+that holds only the tools of the harness core and the tools of the `TOOLCHAIN` of each Stack: the
+image of the container gives some tools, and setup steps give the others. The macOS job installs
+the same tools with setup steps. Run the tests from the root of the harness:
 
 ```bash
+bash scripts/test-check-skills.sh
+bash standards/test-check-routes.sh
 bash kit/scripts/test-dispatch.sh
 bash kit/scripts/test-check.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
