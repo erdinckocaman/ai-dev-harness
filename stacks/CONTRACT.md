@@ -27,6 +27,8 @@ stacks/<stack>/
   sample/conformance.env  the values of the sample that the conformance test cannot know
   sample/violation/   the seeded violation: files that the conformance test copies over a copy
                       of the sample repository
+  gate-routes.txt     the routes of the Stack for the standards gate, in the format of
+                      ../standards/gate-routes.txt (its header); mandatory, also with no row
   tests/test-*.sh     optional: the tests of the Stack, through the entry points
 ```
 
@@ -531,7 +533,12 @@ asserts its exit status and its output.
   (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack. It
   needs git and no JDK.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
-  cannot know, for example the lookup of a tool. They too run only the entry points.
+  cannot know, for example the lookup of a tool. They too run only the entry points. A test of
+  the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`.
+- **The gate test,** `hooks/test-standards-gate.sh`, writes fixture Stacks and tests the routes
+  of an edit: the common routes plus the routes of the Stack of each service that holds the
+  path, and the block of each edit of a service with no valid `STACK` or whose Stack has no
+  route file. It names no real Stack.
 
 The CI runs each of them in two jobs, on each push and each pull request: a macOS job with bash
 3.2 and the BSD tools, and a Linux job with the GNU tools. The Linux job runs in a container that

@@ -237,6 +237,17 @@ stack_of_key() {
   printf '%s\n' "${list#, }"
 }
 
+# stack_dir_of <stack name>: prints the Stack folder that the name names. Returns 1 when the
+# name is not a Stack name, or names no folder. A Stack name is lowercase letters, digits and
+# hyphens: no path, and no other case of a folder name on a file system that ignores case.
+stack_dir_of() {
+  case "$1" in
+    ''|*[!"$MS_KIT_LOWER$MS_KIT_DIGITS"-]*) return 1 ;;
+  esac
+  [ -d "$MS_KIT_STACKS_DIR/$1" ] || return 1
+  printf '%s\n' "$MS_KIT_STACKS_DIR/$1"
+}
+
 # load_stack <service.env>: reads STACK and loads the manifest of that Stack. Stops with
 # exit 2 on a missing or unknown STACK, and with exit 3 on a broken manifest or another
 # contract version. Sets stack_name and stack_dir.
@@ -247,13 +258,7 @@ load_stack() {
     echo "error: $file has no value for STACK. Add the line STACK=<stack>; the Stack folders in $MS_KIT_STACKS_DIR: $(stack_folders)" >&2
     exit 2
   fi
-  stack_dir="$MS_KIT_STACKS_DIR/$stack_name"
-  # Only lowercase letters, digits and hyphens: no path, and no other case of a folder name on
-  # a file system that ignores case.
-  case "$stack_name" in
-    *[!"$MS_KIT_LOWER$MS_KIT_DIGITS"-]*) stack_dir="" ;;
-  esac
-  if [ -z "$stack_dir" ] || [ ! -d "$stack_dir" ]; then
+  if ! stack_dir="$(stack_dir_of "$stack_name")"; then
     echo "error: STACK=$stack_name in $file names no Stack folder. The Stack folders in $MS_KIT_STACKS_DIR: $(stack_folders)" >&2
     exit 2
   fi

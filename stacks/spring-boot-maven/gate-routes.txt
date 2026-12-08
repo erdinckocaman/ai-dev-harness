@@ -1,0 +1,27 @@
+# gate-routes.txt -- the routes of this Stack for the standards gate, as data.
+#
+# The gate applies these rows, plus the common routes of standards/gate-routes.txt,
+# to each edit in the source repository of a Service whose STACK names this Stack.
+# The format is the format of standards/gate-routes.txt (its header). A guideline
+# path starts at the harness root: a guideline of this Stack folder, or of the
+# common tree.
+#
+# Check: bash standards/check-routes.sh.
+
+# Any Java file, main or test.
+*.java                      | standards/guidelines/java-coding-conventions.md  | you are editing a .java file: format, naming, comments, Lombok, null handling
+
+# Production code and its build: the layer rules decide where a class goes.
+*/src/main/java/*.java      | standards/guidelines/project-structure.md        | you are editing production Java: the layer packages and what each layer may import
+*/pom.xml                   | standards/guidelines/project-structure.md        | you are editing the build: modules, dependencies, versions
+*/src/main/resources/application* | standards/guidelines/project-structure.md  | you are editing application configuration: profiles, properties, secrets
+
+# Test code: the test source root proves a test, not its kind, so all three apply.
+# A class name suffix proves nothing: a test-named class under src/main is production code.
+*/src/test/*.java           | standards/guidelines/testing-strategy.md         | you are editing a test: which kind of test, naming, structure, test data
+*/src/test/*.java           | standards/guidelines/unit-testing.md             | you are editing a test: what a unit test isolates and what it may not touch
+*/src/test/*.java           | standards/guidelines/integration-testing.md      | you are editing a test: Spring contexts, containers, data setup
+
+# SQL and migrations.
+*.sql                       | standards/guidelines/database-and-flyway.md      | you are editing a .sql file: naming, keys, column types, indexes
+*/db/migration/*            | standards/guidelines/database-and-flyway.md      | you are editing a Flyway migration: versions, file names, what a migration may not do

@@ -14,8 +14,9 @@ file. A rule that the agent only reads is a suggestion; this one is enforced.
 
 What you get:
 
-- **The standards gate.** Routes from file paths to guidelines, as data in
-  `standards/gate-routes.txt`. The gate fails closed and has no bypass.
+- **The standards gate.** Routes from file paths to guidelines, as data: the common routes in
+  `standards/gate-routes.txt`, and the routes of each Stack in its folder. The gate fails closed
+  and has no bypass.
 - **Coding standards.** Guidelines with rule IDs, plus Checkstyle, ArchUnit layer rules and a
   commit check that run against the service from the harness.
 - **Acceptance tests.** [hurl](https://hurl.dev) suites per service, and scripts that run the

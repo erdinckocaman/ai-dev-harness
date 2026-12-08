@@ -11,8 +11,8 @@ the task triggers.
   is the file `standards/guidelines/rest-api.md`.
 - **Read in place.** Do not copy a guideline into a service repository (`kit/WORKFLOW.md`,
   invariant 2).
-- **The gate.** `gate-routes.txt` lists the routes that the standards gate enforces from the
-  edited path. The table below also routes on the kind of change. The gate cannot see the kind
+- **The gate.** `gate-routes.txt` lists the common routes that the standards gate enforces
+  from the edited path. Each Stack adds its own routes in `stacks/<stack>/gate-routes.txt`. The table below also routes on the kind of change. The gate cannot see the kind
   of change, so you apply those rows yourself.
 
 ## How to read a rule
@@ -60,7 +60,8 @@ not replace the other file.
 ## Changing the standards
 
 - A new guideline gets a row in the table above. If its trigger is path-certain (extension,
-  source root, migration folder), it also gets a row in `gate-routes.txt`
+  source root, migration folder), it also gets a row in `gate-routes.txt`,
+  or in the route file of the Stack when only that Stack needs it
   (`docs/adr/0003-gate-path-certain-rules-only.md`).
 - A rule with a tool tag gets its check in the same change. A rule that has no check yet is
   tagged `review` until it has one. The values of the commit check live in `checks/`; run
@@ -69,5 +70,6 @@ not replace the other file.
   `stacks/<stack>/tests/` after a change there.
 - A service that must deviate from a rule records the deviation as an ADR in
   `projects/<name>/docs/adr/`, with the rule ID.
-- Run `bash standards/test-check-routes.sh` after every change in `standards/`. It fails when a
-  route row or a table row names a file that does not exist, or when a guideline file has no row.
+- Run `bash standards/check-routes.sh` after every change in `standards/` or in the route file
+  of a Stack. It fails when a route row or a table row names a file that does not exist, when a
+  guideline file has no row, or when a route of a Stack names another Stack.

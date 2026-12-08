@@ -42,7 +42,7 @@ The `new-project` skill writes it from the source repository when it creates the
 
 | Key | Value | Read by |
 |---|---|---|
-| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` call the operation of the Stack |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` call the operation of the Stack. The standards gate applies the routes of the Stack, and blocks each edit in `SOURCE_REPO` when `STACK` is missing or names no Stack folder |
 | `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
 | `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | No script. It names the service |
 | `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: the port of the port check, of the probe and of `--stop`, when `SERVER_PORT` is not set |

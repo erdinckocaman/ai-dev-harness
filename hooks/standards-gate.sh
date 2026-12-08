@@ -10,9 +10,19 @@
 #                  (~/ is $HOME, a relative value is relative to its project
 #                  folder, the last line wins). The harness root is found from
 #                  the location of this script, never from the working directory.
-#   Routes         standards/gate-routes.txt, as data (format: the header of
-#                  that file). Every matching row applies. This script holds no
-#                  route list: a new route is a new row in that file.
+#                  MS_KIT_PROJECTS_DIR and MS_KIT_STACKS_DIR are not read.
+#   Routes         The common routes, standards/gate-routes.txt, plus the routes
+#                  of the Stack of each Service whose source repository holds the
+#                  edited path: stacks/<stack>/gate-routes.txt, where <stack> is
+#                  STACK of the service.env of that Service, read by the same
+#                  parser. Two Services with one source repository: the routes of
+#                  both Stacks apply. All route files have one format (the header
+#                  of standards/gate-routes.txt). Every matching row applies. This
+#                  script holds no route list: a new route is a new row in a file.
+#   Guidelines     A guideline is a file of the common tree (standards/GUIDELINES.md,
+#                  standards/guidelines/*.md) or of a Stack folder
+#                  (stacks/<stack>/GUIDELINES.md, stacks/<stack>/guidelines/*.md).
+#                  A route names it by its path from the harness root.
 #
 # Wired as two hooks in .claude/settings.json:
 #
@@ -27,16 +37,22 @@
 #
 # What counts as a read: a path in the tool INPUT (the file a Read opened, the
 # command a Bash call ran, the path a Grep searched) that resolves to a guideline
-# under this harness's standards/. A relative path resolves against the cwd of
-# the payload, or against the hook's own working directory when the payload has
-# none. The tool RESPONSE is never searched: GUIDELINES.md names every guideline,
-# so its text must not unlock the files it routes to.
+# of this harness: of its common tree or of one of its Stack folders. A relative
+# path resolves against the cwd of the payload, or against the hook's own working
+# directory when the payload has none. The tool RESPONSE is never searched: a
+# routing table names guidelines, so its text must not unlock the files it routes to.
 #
 # Fail closed:
 #   - The payload has no target path that the gate can read (it is not JSON, or
 #     the field has an unknown name), but its raw text names a registered
-#     repository: only the base set ('*' rows) is required.
-#   - The route file is missing: a guarded edit is blocked.
+#     repository: only the base set ('*' rows) of the common routes and of the
+#     route file of the Stack of that Service is required.
+#   - The common route file is missing: a guarded edit is blocked.
+#   - A Service with no STACK value, with a STACK that names no Stack folder (a
+#     Stack name is lowercase letters, digits and hyphens), or with a Stack that
+#     has no route file: each edit in its source repository is blocked, also when
+#     another Service with the same repository has a valid STACK. The message names
+#     the project folder and the key. A missing value never means "no rules".
 #   - The gate itself fails in pre mode: the edit is blocked.
 #   - kit/scripts/lib/service-env.sh is missing or broken: the gate cannot read
 #     SOURCE_REPO. It blocks an edit whose payload names /<folder>/, where
@@ -63,18 +79,24 @@ MODE="${1:-}"
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HOOK_DIR/.." && pwd)"
 ROOT_PHYSICAL="$(cd "$ROOT" && pwd -P)"
-STANDARDS="$ROOT/standards"
-ROUTES="$STANDARDS/gate-routes.txt"
+ROUTES="$ROOT/standards/gate-routes.txt"
 PROJECTS="$ROOT/projects"
+STACKS="$ROOT/stacks"
+# The file name of the route file, in standards/ and in each Stack folder.
+ROUTE_FILE=gate-routes.txt
 READS_DIR="${TMPDIR:-/tmp}/ai-dev-harness-standards-gate"
 TAB="$(printf '\t')"
 
 SERVICE_ENV_LIB="$ROOT/kit/scripts/lib/service-env.sh"
 service_env_lib=""
+# The variables of the kit tests never move the folders that the gate reads.
+unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR
 # shellcheck source=../kit/scripts/lib/service-env.sh
 if [ -f "$SERVICE_ENV_LIB" ] && source "$SERVICE_ENV_LIB" > /dev/null 2>&1 \
-  && declare -F service_env_get > /dev/null; then
+  && declare -F service_env_get > /dev/null && declare -F stack_dir_of > /dev/null; then
   service_env_lib=1
+  # The Stack folders of this harness, in the form that the messages print.
+  MS_KIT_STACKS_DIR="$STACKS"
 fi
 
 PYTHON=/usr/bin/python3
@@ -180,16 +202,16 @@ registered_repos() {
   done
 }
 
-# Route rows that apply: <guideline><TAB><reason>, once per guideline, in file
-# order. `routes <path>` gives the rows whose pattern matches the path;
-# `routes --base` gives the '*' rows only.
+# Route rows of one route file that apply: <guideline><TAB><reason>, in file
+# order. `routes <file> <path>` gives the rows whose pattern matches the path;
+# `routes <file> --base` gives the '*' rows only. The caller drops duplicates.
 routes() {
-  local target="$1" pattern guideline reason
+  local file="$1" target="$2" pattern guideline reason
   awk -F'|' '
     /^[[:space:]]*(#|$)/ { next }
     NF < 3 { next }
     { for (i = 1; i <= 3; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); print $1 "\t" $2 "\t" $3 }
-  ' "$ROUTES" | while IFS="$TAB" read -r pattern guideline reason; do
+  ' "$file" | while IFS="$TAB" read -r pattern guideline reason; do
     [ -n "$guideline" ] || continue
     if [ "$target" = "--base" ]; then
       [ "$pattern" = "*" ] || continue
@@ -200,13 +222,15 @@ routes() {
         $pattern) printf '%s\t%s\n' "$guideline" "$reason" ;;
       esac
     fi
-  done | awk -F'\t' '!seen[$1]++'
+  done
 }
 
-# Prints the guideline (GUIDELINES.md or guidelines/<name>.md) that an absolute
-# path names under this harness's standards/, or nothing.
+# Prints the guideline that an absolute path names in this harness, as its path
+# from the harness root, or nothing. A guideline is standards/GUIDELINES.md,
+# standards/guidelines/<name>.md, stacks/<stack>/GUIDELINES.md or
+# stacks/<stack>/guidelines/<name>.md.
 guideline_of() {
-  local path="$1" dir rel candidate
+  local path="$1" dir rel candidate stack
   dir="${path%/*}"
   candidate="$path"
   if [ -d "$dir" ]; then
@@ -215,13 +239,23 @@ guideline_of() {
   for candidate in "$candidate" "$path"; do
     rel=""
     case "$candidate" in
-      "$ROOT_PHYSICAL/standards/"*) rel="${candidate#"$ROOT_PHYSICAL/standards/"}" ;;
-      "$ROOT/standards/"*) rel="${candidate#"$ROOT/standards/"}" ;;
+      "$ROOT_PHYSICAL/"*) rel="${candidate#"$ROOT_PHYSICAL/"}" ;;
+      "$ROOT/"*) rel="${candidate#"$ROOT/"}" ;;
     esac
     case "$rel" in
-      GUIDELINES.md|guidelines/*.md)
+      standards/GUIDELINES.md|standards/guidelines/*.md)
         printf '%s\n' "$rel"
         return
+        ;;
+      stacks/*/*)
+        stack="${rel#stacks/}"
+        stack="${stack%%/*}"
+        case "${rel#stacks/"$stack"/}" in
+          GUIDELINES.md|guidelines/*.md)
+            printf '%s\n' "$rel"
+            return
+            ;;
+        esac
         ;;
     esac
   done
@@ -262,12 +296,12 @@ post_main() {
 $(printf '%s\n' "$text" | grep -oE '[A-Za-z0-9._/~-]*(GUIDELINES\.md|guidelines/[A-Za-z0-9._/-]+\.md)' || true)
 EOF
 
-  # A glob (cat standards/guidelines/*.md) counts as a read of each guideline it
-  # matches under this harness's standards/.
+  # A glob (cat standards/guidelines/*.md, cat stacks/*/guidelines/*.md) counts as
+  # a read of each guideline of this harness that it matches.
   while IFS= read -r token; do
     token="$(printf '%s' "$token" | tr -d "'\"")"
     case "$token" in
-      *standards*|*guidelines*|*GUIDELINES*) ;;
+      *standards*|*stacks*|*guidelines*|*GUIDELINES*) ;;
       *) continue ;;
     esac
     case "$token" in
@@ -315,9 +349,42 @@ EOF
   return 0
 }
 
+# Appends a word to a newline-separated list once: add_once <list> <word>.
+add_once() {
+  case $'\n'"$1"$'\n' in
+    *$'\n'"$2"$'\n'*) printf '%s\n' "$1" ;;
+    $'\n\n') printf '%s\n' "$2" ;;
+    *) printf '%s\n%s\n' "$1" "$2" ;;
+  esac
+}
+
+# stack_routes_of <project>: prints the route file of the Stack of the project.
+# Returns 1, and prints the reason on stdout, when the project has no valid STACK
+# or its Stack has no route file.
+stack_routes_of() {
+  local env="$PROJECTS/$1/service.env" stack dir
+  stack="$(service_env_get "$env" STACK)"
+  if [ -z "$stack" ]; then
+    echo "service.env has no value for STACK. Add the line STACK=<stack>."
+    echo "      The Stack folders in $STACKS: $(stack_folders)"
+    return 1
+  fi
+  if ! dir="$(stack_dir_of "$stack")"; then
+    echo "STACK=$stack names no Stack folder."
+    echo "      The Stack folders in $STACKS: $(stack_folders)"
+    return 1
+  fi
+  if [ ! -f "$dir/$ROUTE_FILE" ]; then
+    echo "the Stack '$stack' of STACK has no route file:"
+    echo "      $dir/$ROUTE_FILE"
+    return 1
+  fi
+  printf '%s\n' "$dir/$ROUTE_FILE"
+}
+
 pre_main() {
-  local parsed session target candidate project="" form name repo required missing="" \
-    reads_file guideline reason unparsed=""
+  local parsed session target="" candidate projects="" project name repo required \
+    missing="" reads_file guideline reason unparsed="" route_files file problems="" who
   if [ -z "$service_env_lib" ]; then
     pre_without_lib
     return
@@ -325,13 +392,17 @@ pre_main() {
   parsed="$(parse_payload pre)" || parsed=""
   session="$(printf '%s\n' "$parsed" | sed -n 1p)"
 
-  # Find the registered repository that holds the target.
+  # Find each registered repository that holds the target: two Services can have one
+  # source repository. The target is the first path form that a repository holds.
   while IFS= read -r candidate; do
     [ -n "$candidate" ] || continue
     while IFS="$TAB" read -r name repo; do
       [ -n "$repo" ] || continue
       case "$candidate" in
-        "$repo"/*) project="$name"; target="$candidate"; break 2 ;;
+        "$repo"/*)
+          projects="$(add_once "$projects" "$name")"
+          [ -n "$target" ] || target="$candidate"
+          ;;
       esac
     done <<EOF
 $(registered_repos)
@@ -340,39 +411,86 @@ EOF
 $(printf '%s\n' "$parsed" | sed 1d)
 EOF
 
-  if [ -z "$project" ]; then
+  if [ -z "$projects" ]; then
     # A target path that lies outside every repository is not the gate's business.
     [ -z "$(printf '%s\n' "$parsed" | sed -n 2p)" ] || return 0
     # No target path could be read: fail closed if the raw payload names a repository.
     while IFS="$TAB" read -r name repo; do
       [ -n "$repo" ] || continue
       if printf '%s' "$payload" | grep -qF -- "$repo/"; then
-        project="$name"
-        target="(unparsed hook payload that names $repo/)"
+        projects="$(add_once "$projects" "$name")"
+        [ -n "$target" ] || target="(unparsed hook payload that names $repo/)"
         unparsed=1
-        break
       fi
     done <<EOF
 $(registered_repos)
 EOF
-    [ -n "$project" ] || return 0
+    [ -n "$projects" ] || return 0
   fi
+
+  who=""
+  while IFS= read -r project; do
+    [ -n "$project" ] || continue
+    who="${who:+$who, }'$project'"
+  done <<EOF
+$projects
+EOF
+  case "$who" in
+    *,*) who="the projects $who" ;;
+    *) who="project $who" ;;
+  esac
 
   if [ ! -f "$ROUTES" ]; then
     {
       echo "BLOCKED by the standards gate: the route file is missing."
       echo "  $ROUTES"
       echo "The gate cannot tell which guidelines this edit needs, so it blocks every edit in"
-      echo "a registered source repository. Restore standards/gate-routes.txt."
+      echo "a registered source repository. Restore standards/$ROUTE_FILE."
     } >&2
     return 2
   fi
 
-  if [ -n "$unparsed" ]; then
-    required="$(routes --base)"
-  else
-    required="$(routes "$target")"
+  # The routes of the edit: the common routes, plus the routes of the Stack of each
+  # Service that holds the path. A Service with no valid STACK blocks the edit.
+  route_files="$ROUTES"
+  while IFS= read -r project; do
+    [ -n "$project" ] || continue
+    if file="$(stack_routes_of "$project")"; then
+      route_files="$(add_once "$route_files" "$file")"
+    else
+      problems="${problems}  $PROJECTS/$project: $file"$'\n'
+    fi
+  done <<EOF
+$projects
+EOF
+
+  if [ -n "$problems" ]; then
+    {
+      echo "BLOCKED by the standards gate."
+      echo
+      echo "You are about to edit a file in the source repository of $who:"
+      echo "  $target"
+      echo
+      echo "The routes of an edit come from the Stack that STACK names in the service.env of"
+      echo "the project folder. With no valid STACK the gate cannot tell which guidelines this"
+      echo "edit needs, so it blocks each edit in this source repository:"
+      echo
+      printf '%s' "$problems"
+      echo
+      echo "Fix STACK in the service.env of the project folder, then retry the edit."
+    } >&2
+    return 2
   fi
+
+  required="$(
+    while IFS= read -r file; do
+      if [ -n "$unparsed" ]; then routes "$file" --base; else routes "$file" "$target"; fi
+    done <<EOF
+$route_files
+EOF
+  )"
+  # Once per guideline, in file order: the reason of the first row.
+  required="$(printf '%s\n' "$required" | awk -F'\t' 'NF && !seen[$1]++')"
 
   reads_file="$(reads_file_for "$session")"
   while IFS="$TAB" read -r guideline reason; do
@@ -390,7 +508,7 @@ EOF
   {
     echo "BLOCKED by the standards gate."
     echo
-    echo "You are about to edit a file in the source repository of project '$project':"
+    echo "You are about to edit a file in the source repository of $who:"
     echo "  $target"
     if [ -n "$unparsed" ]; then
       echo "The gate could not read the target path from the hook payload, so only the base"
@@ -402,14 +520,14 @@ EOF
     echo
     while IFS="$TAB" read -r guideline reason; do
       [ -n "$guideline" ] || continue
-      echo "  $STANDARDS/$guideline"
+      echo "  $ROOT/$guideline"
       echo "      why: $reason"
     done <<EOF
 $missing
 EOF
     echo
-    echo "Read them, then retry the edit. Reading GUIDELINES.md alone is not enough: it is"
-    echo "the routing table, and the gate requires the files it routes this path to."
+    echo "Read them, then retry the edit. Reading a routing table (GUIDELINES.md) alone is"
+    echo "not enough: the gate requires the files it routes this path to."
   } >&2
   return 2
 }

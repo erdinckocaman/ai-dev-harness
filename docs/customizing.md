@@ -13,7 +13,8 @@ run after a change. Run every check from the repository root.
 |---|---|---|
 | `standards/guidelines/*.md` | The rules: one file per topic, each rule with an ID and a tool tag | `bash standards/test-check-routes.sh` |
 | `standards/GUIDELINES.md` | The routing table: which guidelines a task needs. Its section "Changing the standards" is the procedure for a new or changed rule | `bash standards/test-check-routes.sh` |
-| `standards/gate-routes.txt` | The paths that the standards gate guards, and the guidelines each path needs. Its header gives the format | `bash standards/test-check-routes.sh`, then `bash hooks/test-standards-gate.sh` |
+| `standards/gate-routes.txt` | The common routes of the standards gate: the guidelines that every edit in a service needs. Its header gives the format | `bash standards/check-routes.sh`, then `bash hooks/test-standards-gate.sh` |
+| `stacks/<stack>/gate-routes.txt` | The routes of a Stack: the paths of its services and the guidelines each path needs, in the format of `standards/gate-routes.txt` | `bash standards/check-routes.sh`, then the tests in `stacks/<stack>/tests/` |
 | `standards/checks/commit-check.conf` | The commit-message format of the commit check (CORE-11 to CORE-13) | `bash kit/scripts/test-check.sh` |
 | `stacks/<stack>/checks/` | The check tools of a Stack and their values (for example a Checkstyle configuration, a layer model, the migration file names, the tool versions); `stacks/<stack>/checks/README.md` | `bash stacks/test-conformance.sh`, then the tests in `stacks/<stack>/tests/` |
 | `.agents/skills/<name>/` | The skill catalog. A new skill also needs its link `.claude/skills/<name>` → `../../.agents/skills/<name>` (`docs/adr/0004-skill-catalog-mirrored-by-symlink.md`) | `bash scripts/check-skills.sh`, then `bash scripts/test-check-skills.sh` |
