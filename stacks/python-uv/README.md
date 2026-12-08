@@ -79,6 +79,23 @@ is not current. `build` makes no distribution file: no wheel and no source archi
 - **The first build needs the network,** or a cache of uv that holds the packages: uv gets the
   packages of `uv.lock`, the build backend of the project, and the check tool.
 
+## The check
+
+`check` runs ruff on the sources of the service, with the values of this Stack only
+(`checks/README.md`):
+
+- **The sources** are the Python files (`*.py`, `*.pyi`) of the repository, from its root, except
+  the files that git ignores and the default exclude list of ruff. The environment `.venv/` is
+  never a source. `check` reads each source, not only the changed files.
+- **The values** are `checks/ruff.toml` and the table `checks/rule-ids.txt`, which maps each
+  enabled code of ruff to one rule ID. A configuration of ruff in the repository and a
+  suppression comment in a source file have no effect. **A service that must deviate from a rule
+  records an ADR with the rule ID.**
+- **Each finding** is one line: the rule ID, two spaces, the place, the reason. A code with no
+  rule ID in the table (a file that ruff cannot parse) is "could not run", not a pass.
+- **`check` never builds.** With no build output or with stale build output, it exits `3` and
+  names `build.sh`. A changed source file needs no new build.
+
 ## The rules
 
 `guidelines/python-coding-conventions.md` holds five sample rules, PY-1 to PY-5. Three have the
@@ -101,7 +118,7 @@ an ADR with the rule ID.
 | `scripts/` | The operations; `scripts/lib/` holds the lookup of the tools, the record of the build output and the check tool |
 | `GUIDELINES.md` | The routing table of the rules of this Stack |
 | `guidelines/` | The sample rules of this Stack |
-| `checks/` | The values of the check: `requirements.txt` pins the check tool. `checks/env/` is its environment, which `build` makes and git ignores |
+| `checks/` | The values of the check: `requirements.txt` pins the check tool, `ruff.toml` configures it, `rule-ids.txt` maps its codes to the rule IDs. `checks/env/` is its environment, which `build` makes and git ignores |
 | `gate-routes.txt` | The routes of this Stack for the standards gate |
 | `CODEBASE-NOTES.md` | The codebase map notes |
 | `sample/` | The sample repository, a small library, and its `service.env` |
