@@ -91,7 +91,7 @@ give the details of `test`, `check` and `version`.
 |---|---|---|
 | `detect` | awk on `pyproject.toml`, and `git check-ignore` for `.venv/` | Needs no tool of `TOOLCHAIN` |
 | `build` | `uv sync --locked`, then the environment of ruff in `checks/env/` when it is not current | No `uv.lock` is exit `3`, as no `pyproject.toml` is. A `uv.lock` that does not match `pyproject.toml` is exit `1`. No distribution file |
-| `test` | `.venv/bin/pytest` with an XML report | Requires the build output: it does not build. A selector is a pytest node ID; a selector that starts with `-` or `@` is exit `2`. An internal error of pytest is exit `3` |
+| `test` | `.venv/bin/pytest` with an XML report | Requires the build output: it does not build. A selector is a pytest node ID; a selector that starts with `-` or `@` is exit `2`. An internal error of pytest, and a usage error of pytest that no selector causes, are exit `3` |
 | `check` | ruff, with `checks/ruff.toml` and the codes of `checks/rule-ids.txt` | A changed source file does not make the build output stale. A code with no rule ID, and a repository with no Python source, are exit `3` |
 | `version` | `scripts/lib/version.py` with the interpreter of the pin; no uv command | Two version files: `pyproject.toml` and the entry of the project in `uv.lock`. The self-check reads the version fields, not a text search |
 | `start`, `stop` | Not supplied | `run-local.sh` exits `2`: the Stack has no `start`. A project folder of this Stack has no `acceptance-tests/` |
@@ -117,6 +117,18 @@ it never changes the environment. A changed source file needs no new build.
   and in `skipped`. A failed test, a collection error (for example an import error), and zero
   tests (a selector with no match, a run where each test is skipped) are a failure, exit `1`.
   An internal error of pytest is "could not run", exit `3`.
+- **A usage error of pytest (pytest exit `4`).** pytest gives exit `4` for a selector with no
+  match or a path that does not exist: that is a failure with zero tests, exit `1`. pytest gives
+  the same exit `4` for a usage error that no selector causes: a wrong option or value in the
+  configuration of pytest of the service, a plugin that cannot be found, or a `conftest.py` that
+  does not import (pytest puts it with the usage errors). That is "could not run", exit `3`.
+  `test` tells the two apart with no text of pytest: with no selector, each exit `4` is exit
+  `3`; with no XML report, the run stopped before pytest read the selectors, so exit `3`.
+  **The limit:** with a selector and a report, a usage error of the configuration that pytest
+  finds after the start of the run (for example a wrong `-k` expression in `addopts`) looks
+  the same as a selector with no match. `test` reads it as a selector with no match, exit `1`:
+  the safer reading, because it is never a pass. The lines of pytest above the total line give
+  the cause.
 
 ## The operation `check`
 

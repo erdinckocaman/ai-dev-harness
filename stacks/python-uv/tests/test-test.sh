@@ -8,8 +8,9 @@
 #   with - or @ is a usage error (exit 2), so that no option of the caller reaches pytest;
 # - the totals come from the XML report: a failed test, a skipped test, a collection error, and
 #   zero tests (a selector with no match, each test skipped);
-# - an internal error of pytest, a missing tool and a tool that does not meet its pin are
-#   "could not run" (exit 3);
+# - an internal error of pytest, a usage error of pytest that no selector causes (a wrong option
+#   in its configuration, a plugin that cannot be found, a conftest.py that does not import), a
+#   missing tool and a tool that does not meet its pin are "could not run" (exit 3);
 # - the configuration of pytest in the repository stays in effect; the pytest options in the
 #   environment of the caller have no effect.
 #
@@ -201,12 +202,39 @@ expect "a collection error (an import error) is a failure, and the output names 
   "ERROR  tests.test_broken" "test: failed:"
 rm -f "$repo/tests/test_broken.py"
 
+# pytest exits 4 (a usage error) for a selector with no match, and also for a usage error that
+# no selector causes: that one is could not run.
 put conftest.py <<'PY'
 import no_such_module  # noqa: F401
 PY
 run
-expect_last "a conftest.py that does not import is a failure with zero tests" 1 \
-  "test: failed: tests 0, failures 0, errors 0, skipped 0"
+expect "a conftest.py that does not import is a usage error of pytest: could not run" 3 \
+  "test: could not run:" "usage error"
+rm -f "$repo/conftest.py"
+put pytest.ini <<'INI'
+[pytest]
+addopts = --no-such-option
+INI
+run
+expect "a wrong option in the configuration of pytest is could not run" 3 \
+  "test: could not run:" "usage error"
+run "$sample_test"
+expect "a wrong option in the configuration of pytest is could not run, also with a selector" 3 \
+  "test: could not run:" "usage error"
+put pytest.ini <<'INI'
+[pytest]
+addopts = -p no_such_plugin
+INI
+run
+expect "a plugin that cannot be found is could not run" 3 "test: could not run:" "usage error"
+put pytest.ini <<'INI'
+[pytest]
+addopts = -k "("
+INI
+run
+expect "with no selector, a usage error after the start of the run is could not run" 3 \
+  "test: could not run:" "usage error"
+rm -f "$repo/pytest.ini"
 put conftest.py <<'PY'
 def pytest_sessionstart(session):
     raise RuntimeError("an internal error")
