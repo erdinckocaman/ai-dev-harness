@@ -101,6 +101,26 @@ it never changes the environment. A changed source file needs no new build.
   tests (a selector with no match, a run where each test is skipped) are a failure, exit `1`.
   An internal error of pytest is "could not run", exit `3`.
 
+## The operation `version`
+
+A service of this Stack holds its version in two files: `version` in the table `[project]` of
+`pyproject.toml`, and the version of the entry of the project in `uv.lock`.
+`kit/scripts/set-version.sh` reads, sets and bumps it with `scripts/version.sh`:
+
+- **`read`** prints the static version of `pyproject.toml`. A version in `project.dynamic`,
+  or no version, is "could not run", exit `3`.
+- **`set`** writes the version in `pyproject.toml` and in the entry of the project in
+  `uv.lock`. It finds the entry with `PACKAGE_NAME`, normalized as `uv.lock` writes it (lower
+  case, each run of `-`, `_` and `.` is one `-`). It also corrects a `uv.lock` that drifted
+  from `pyproject.toml`. It changes only the version line of each file: no dependency version
+  changes. When a file cannot take the version (no `uv.lock`, no entry of `PACKAGE_NAME`),
+  `set` changes no file and exits `3`.
+- Both acts read the files with the interpreter of the pin (`scripts/lib/version.py`), and
+  they do not run uv. `uv version` locks again, and with an empty cache of uv that needs the
+  network. Thus `set` needs no network, and it does not change the environment of the service.
+- **After a `set`, the build output is stale:** `pyproject.toml` changed. `test` and `check`
+  exit `3` until you run `build.sh` again. `build` accepts the `uv.lock` that `set` wrote.
+
 ## The rules
 
 `guidelines/python-coding-conventions.md` holds five sample rules, PY-1 to PY-5. Three have the
