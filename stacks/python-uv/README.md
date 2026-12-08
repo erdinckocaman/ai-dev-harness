@@ -42,15 +42,50 @@ The manifest lists this key in `SERVICE_ENV_KEYS`. The common keys `STACK`, `SOU
 ## The toolchain
 
 `TOOLCHAIN` in `manifest.env` pins the Python interpreter and uv. The check tool (ruff) and
-the test tool (pytest) are not in the list: the Stack pins ruff in its `checks/` folder, and the
-lock file of the service pins pytest. `build` installs both.
+the test tool (pytest) are not in the list: the Stack pins ruff in `checks/requirements.txt`,
+and the lock file of the service pins pytest. `build` installs both.
+
+**The lookup of the tools** is the same on Linux and macOS (`scripts/lib/toolchain.sh`):
+
+- **uv** is the `uv` on `PATH`.
+- **The interpreter** is the one that uv finds for the pin of the manifest: first the
+  interpreters that uv manages, then the interpreters on `PATH` (`uv python find --system`).
+- **No operation downloads an interpreter.** The scripts set `UV_PYTHON_DOWNLOADS=never` and
+  give uv `--no-python-downloads`. To get the interpreter of the pin, run
+  `uv python install <pin>` one time.
+- A missing tool, and a tool that does not meet its pin, are "could not run": exit `3`. The
+  output of `build` names the uv, the interpreter and the check tool that it used.
+- The scripts ignore each variable of uv in the environment of the caller that changes the
+  interpreter, the place of the environment, or what uv installs (for example
+  `UV_PROJECT_ENVIRONMENT`, `UV_FROZEN`, `UV_NO_DEV`). The list is in
+  `scripts/lib/toolchain.sh`.
+
+## The build output
+
+`build` runs `uv sync --locked`: it makes the environment of the service, `.venv/` at the
+root of the repository, from `uv.lock`, with the project in editable mode and the default
+dependency groups. `--locked` never writes `uv.lock`: when `uv.lock` does not match
+`pyproject.toml`, `build` fails (exit `1`), and you run `uv lock` yourself. `build` then
+makes the environment of the check tool, `checks/env/` in this folder (git ignores it), when it
+is not current. `build` makes no distribution file: no wheel and no source archive.
+
+- **The build output** is the environment of the service and the environment of the check tool.
+- **It is stale when `pyproject.toml` or `uv.lock` changed after the last build.** `build`
+  records their checksums, and `TOOLCHAIN`, in `.venv/ms-kit-build.record`
+  (`scripts/lib/build-output.sh`). A change of a source file does not make the build output
+  stale: the project is installed in editable mode, and `check` reads the sources.
+- **`test` and `check` never build.** With no build output, or with stale build output, they
+  exit `3` and name `build.sh`.
+- **The first build needs the network,** or a cache of uv that holds the packages: uv gets the
+  packages of `uv.lock`, the build backend of the project, and the check tool.
 
 ## The folder
 
 | Path | What it is |
 |---|---|
 | `manifest.env` | The manifest (`../CONTRACT.md`, "The manifest") |
-| `scripts/` | The operations |
+| `scripts/` | The operations; `scripts/lib/` holds the lookup of the tools, the record of the build output and the check tool |
+| `checks/` | The values of the check: `requirements.txt` pins the check tool. `checks/env/` is its environment, which `build` makes and git ignores |
 | `gate-routes.txt` | The routes of this Stack for the standards gate |
 | `CODEBASE-NOTES.md` | The codebase map notes |
 | `sample/` | The sample repository, a small library, and its `service.env` |
