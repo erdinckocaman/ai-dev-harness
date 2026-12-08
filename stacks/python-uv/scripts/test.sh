@@ -30,10 +30,12 @@
 # full suite that the configuration of the Service states.
 #
 # Exit status: 0 the tests passed; 1 a test failed or erred, a collection error (for example an
-# import error), or zero tests ran (no test, a selector with no match, each test skipped); 2 a
-# selector of the wrong form; 3 could
-# not run (no pyproject.toml, no uv or no interpreter that meets the pin, no build output or stale
-# build output, no pytest in the environment, an internal error of pytest).
+# import error in a test module), or zero tests ran (no test, a selector with no match or a path
+# that does not exist, each test skipped); 2 a selector of the wrong form; 3 could not run (no
+# pyproject.toml, no uv or no interpreter that meets the pin, no build output or stale build
+# output, no pytest in the environment, an internal error of pytest, a usage error of pytest that
+# no selector causes: a wrong option in the configuration of pytest, a plugin that cannot be
+# found, a conftest.py that does not import).
 # Runs on bash 3.2, with the BSD tools and the GNU tools.
 
 set -uo pipefail
@@ -88,52 +90,30 @@ case "$pytest_status" in
   *) stack_result test 3 "pytest exited $pytest_status: it did not end normally" ;;
 esac
 
+# pytest exits 4, a usage error, for a selector with no match (also a path that does not exist),
+# and for a usage error that no selector causes: a wrong option or value in the configuration of
+# pytest, a plugin that cannot be found, a conftest.py that does not import. A selector with no
+# match needs a selector, and pytest finds it after the start of the run, so the XML report
+# exists. Each other exit 4 is could not run. With a selector and a report, test cannot tell the
+# two apart: it reads a selector with no match, a failure with zero tests (never a pass).
+if [ "$pytest_status" -eq 4 ] && { [ $# -eq 0 ] || [ ! -s "$report" ]; }; then
+  stack_result test 3 "pytest exited 4: a usage error that no selector causes (a wrong option or value in the configuration of pytest of the Service, a plugin that cannot be found, or a conftest.py that does not import; see the lines above)"
+fi
+
 # --- The report -------------------------------------------------------------------------------
 
 if [ ! -s "$report" ]; then
   [ "$pytest_status" -ne 0 ] \
     || stack_result test 3 "pytest wrote no XML report: does the configuration of the Service turn off the plugin junitxml?"
-  echo "pytest exited $pytest_status before the tests, with no report: a usage error in the configuration of pytest, or a conftest.py that does not import (see the lines above)."
+  echo "pytest exited $pytest_status before the tests, with no report (see the lines above)."
   stack_test_result "$pytest_status" 0 0 0 0
 fi
 
-# The interpreter of TOOLCHAIN reads the report, with -I: no file of the repository is imported.
-# It prints one line for each test module or class, a line for each failed test, and last the
-# totals: "totals <tests> <failures> <errors> <skipped>".
-summary="$("$python" -I -B - "$report" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
-
-root = ET.parse(sys.argv[1]).getroot()
-suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
-totals = [0, 0, 0, 0]
-rows = {}
-failed = []
-for suite in suites:
-    for i, key in enumerate(("tests", "failures", "errors", "skipped")):
-        totals[i] += int(suite.get(key, "0"))
-    for case in suite.iter("testcase"):
-        group = case.get("classname") or case.get("name", "")
-        row = rows.setdefault(group, [0, 0, 0, 0])
-        row[0] += 1
-        name = case.get("name", "")
-        place = group + "::" + name if case.get("classname") else group
-        if case.find("failure") is not None:
-            row[1] += 1
-            failed.append("  FAILED " + place)
-        if case.find("error") is not None:
-            row[2] += 1
-            failed.append("  ERROR  " + place)
-        if case.find("skipped") is not None:
-            row[3] += 1
-print("%-7s %-6s %-6s %-7s %s" % ("TESTS", "FAIL", "ERROR", "SKIPPED", "MODULE"))
-for group, row in rows.items():
-    print("%-7d %-6d %-6d %-7d %s" % (row[0], row[1], row[2], row[3], group))
-for line in failed:
-    print(line)
-print("totals %d %d %d %d" % tuple(totals))
-PY
-)" || stack_result test 3 "cannot read the XML report of pytest: $report"
+# The interpreter of TOOLCHAIN reads the report (lib/junit-report.py), with -I: no file of the
+# repository is imported. It prints one line for each test module or class, a line for each
+# failed test, and last the totals: "totals <tests> <failures> <errors> <skipped>".
+summary="$("$python" -I -B "$MS_KIT_STACK_DIR/scripts/lib/junit-report.py" "$report")" \
+  || stack_result test 3 "cannot read the XML report of pytest: $report"
 
 echo
 printf '%s\n' "$summary" | sed '$d'

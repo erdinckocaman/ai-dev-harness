@@ -443,6 +443,10 @@ applies() {
 
 # The example's AGENTS.md, for the selected Stack: with no start, the row of the acceptance test
 # folder is left out, and the row of the kit scripts does not name the acceptance suites.
+# The coupling with the example (kit/examples/projects/sample-service/AGENTS.md): a table row
+# that points into `acceptance-tests/` is dropped, and the first cell of a table row is a list of
+# topics separated by ", ": each topic that names "acceptance" is dropped, the other topics and
+# cells stay. test-new-project.sh asserts that no table row of the result names "acceptance".
 agents_source() {
   if can_start; then
     identity <"$EXAMPLE/AGENTS.md"
@@ -450,7 +454,18 @@ agents_source() {
   fi
   identity <"$EXAMPLE/AGENTS.md" | awk '
     /^\|/ && /`acceptance-tests\// { next }
-    /^\|/ { gsub(/, acceptance suites \|/, " |") }
+    /^\|/ && /acceptance/ {
+      rest = substr($0, 2)
+      bar = index(rest, "|")
+      first = substr(rest, 1, bar - 1)
+      rest = substr(rest, bar)
+      gsub(/^ +| +$/, "", first)
+      n = split(first, topic, ", ")
+      kept = ""
+      for (i = 1; i <= n; i++) if (topic[i] !~ /acceptance/) kept = kept (kept == "" ? "" : ", ") topic[i]
+      if (kept == "") next
+      $0 = "| " kept " " rest
+    }
     { print }
   '
 }

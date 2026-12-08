@@ -604,8 +604,10 @@ second Stack of the starter followed them; its README is an example of a small S
      documents, `detect` and `run-local.sh` pass first.
 7. **Add the tests of the Stack** in `tests/`, for what the conformance test cannot know (see
    "Tests"). Test the routes of the Stack through the standards gate, in a throwaway harness
-   that holds the routes and the guidelines of each Stack folder: then the test also proves that
-   no edit requires a guideline of another Stack.
+   that holds the routes and the guidelines of the Stack. In the throwaway harness, also write a
+   stub Stack with routes that match each path, and a service of the stub Stack: then the test
+   also proves that no edit requires a guideline of another Stack. The test passes also when
+   the Stack is the only Stack folder of the harness, and it names no other Stack.
 8. **Give the CI the toolchain.** Each job of `.github/workflows/test.yml` must hold the tools of
    `TOOLCHAIN` of each Stack: the Linux job through the image of its container or through setup
    steps, and the macOS job through setup steps. Keep the versions in step with `TOOLCHAIN`. The
@@ -631,10 +633,26 @@ second Stack of the starter followed them; its README is an example of a small S
 new Stack needs. Each other change outside the folder is a defect of the contract or of a neutral
 part: this document, a neutral entry point, the skill `new-project`, a test of a neutral part.
 Repair the neutral part with a test at its seam, keep it free of the name of the Stack, and record
-the change with its reason. The second Stack of the starter needed two such repairs: `new-project`
-writes no acceptance test folder for a Stack with no `start`, and this document got the
-statements that the steps above lack. A repair that changes the meaning of the contract for an
-existing Stack is a decision of the owner, not of the author of a Stack.
+the change with its reason. A change to a file of another Stack is also a change outside the
+folder: record it in the same way. The second Stack of the starter needed these changes outside
+its folder, beside the CI:
+
+- **`new-project`** writes no acceptance test folder, and no row of the acceptance suites in the
+  project `AGENTS.md`, for a Stack with no `start`. Reason: a service that cannot start has no
+  acceptance suite.
+- **The folder maps** of `AGENTS.md`, `README.md` and `kit/README.md` say that only a service
+  of a Stack with `start` has `acceptance-tests/`. Reason: the maps were wrong for a Stack with
+  no `start`.
+- **This document** got the statements that the steps above lacked, and
+  `docs/customizing.md` names the setup steps of the Linux job. Reason: the second Stack showed
+  each gap.
+- **The route test of the first Stack** (its `tests/test-gate-routes.sh`) writes a stub Stack
+  into its throwaway harness (step 7). Reason: its check that no edit requires a guideline of
+  another Stack had no guideline of another Stack to find, and a test of a Stack must pass also
+  when the Stack is the only Stack folder. A test change only: no route and no rule changed.
+
+A repair that changes the meaning of the contract for an existing Stack is a decision of the
+owner, not of the author of a Stack.
 
 ## Tests
 
@@ -685,7 +703,9 @@ asserts its exit status and its output.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
   the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`, in a throwaway
-  harness with the routes and the guidelines of each Stack folder, and names no other Stack. A
+  harness with the routes and the guidelines of the Stack and a stub Stack that the test writes,
+  and names no other Stack. Each test of a Stack passes also when the Stack is the only Stack
+  folder of the harness. A
   test that starts a service holds a port of the machine: two runs of it at the same time on one
   machine fail, so run such a test once at a time.
 - **The Stack folder check,** `scripts/check-stacks.sh`, fails when a file that git tracks

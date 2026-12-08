@@ -31,10 +31,14 @@ the enabled codes. A finding with a code that the table does not hold is "could 
 ## What the check reads
 
 **The sources** are the Python files (`*.py`, `*.pyi`) of the repository of the service, from its
-root. ruff skips the files that git ignores, and the folders of its default exclude list, for
-example `.venv/`, `build/` and `dist/`. The environment `.venv/` is never a source. The check
-reads each source, also a file that the branch does not change: no check of this Stack reads
-the changed files, and the Stack holds no git logic.
+root. ruff skips only the folders of its default exclude list, for example `.venv/`, `build/`
+and `dist/`, and `ruff.toml` names `.venv/` too: the environment `.venv/` is never a source.
+An ignore file of the repository (`.gitignore`, `.ignore`, `.git/info/exclude`) and the global
+ignore file of git have no effect (`respect-gitignore = false`): they belong to the service,
+and they could hide a source. A repository with no source is "could not run" (exit `3`), not a
+silent pass: ruff itself passes when it finds no file. The check reads each source, also a file
+that the branch does not change: no check of this Stack reads the changed files, and the Stack
+holds no git logic.
 
 **Only the values of this folder apply.** The check gives ruff `--config ruff.toml`, so a
 configuration of ruff in the repository (`[tool.ruff]` in `pyproject.toml`, `ruff.toml`,

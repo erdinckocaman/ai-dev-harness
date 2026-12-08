@@ -52,34 +52,37 @@ esac
 [ -f pyproject.toml ] \
   || stack_result version 3 "no pyproject.toml in $MS_KIT_REPO: the Stack versions one Python project"
 
-# The lookup of the tools prints a line for each tool. read prints only the version: it keeps
-# these lines for a lookup that fails, and then shows them before its result line.
+# 1. The lookup of the tools. It prints a line for each tool. read prints only the version: it
+#    runs the lookup in a subshell and holds its lines. The subshell prints the interpreter last.
+#    When the lookup fails, read shows the held lines: the last one is the result line.
 if [ "$1" = read ]; then
-  lookup="$( { use_uv version && use_python version && printf '%s\n' "$python"; } 2>&1 )"
-  status=$?
-  if [ "$status" -ne 0 ]; then
-    printf '%s\n' "$lookup"
-    exit "$status"
+  lookup_lines="$( { use_uv version && use_python version && printf '%s\n' "$python"; } 2>&1 )"
+  lookup_status=$?
+  if [ "$lookup_status" -ne 0 ]; then
+    printf '%s\n' "$lookup_lines"
+    exit "$lookup_status"
   fi
-  python="$(printf '%s\n' "$lookup" | tail -n 1)"
+  python="$(printf '%s\n' "$lookup_lines" | tail -n 1)"
 else
   use_uv version
   use_python version
 fi
 
-# lib/version.py prints its lines; when it exits with a status that is not 0, its last line is
-# the reason of the result line.
-out="$("$python" -I -B "$MS_KIT_STACK_DIR/scripts/lib/version.py" "$@" "${MS_KIT_SVC_PACKAGE_NAME:-}")"
-status=$?
-if [ "$status" -eq 0 ]; then
-  [ -z "$out" ] || printf '%s\n' "$out"
+# 2. The act, in lib/version.py. On exit 0 its lines are the result: the version (read), or the
+#    changed files (set). On another exit, its last line is the reason of the result line, and the
+#    lines before it are details.
+act_lines="$("$python" -I -B "$MS_KIT_STACK_DIR/scripts/lib/version.py" "$@" "${MS_KIT_SVC_PACKAGE_NAME:-}")"
+act_status=$?
+if [ "$act_status" -eq 0 ]; then
+  [ -z "$act_lines" ] || printf '%s\n' "$act_lines"
+  # read prints the version as its one line, with no result line (../../CONTRACT.md).
   [ "$1" = read ] && exit 0
   stack_result version 0
 fi
-reason="$(printf '%s\n' "$out" | tail -n 1)"
-body="$(printf '%s\n' "$out" | sed '$d')"
-[ -z "$body" ] || printf '%s\n' "$body"
-case "$status" in
-  1|2|3) stack_result version "$status" "$reason" ;;
-  *) stack_result version 3 "lib/version.py exited $status: ${reason:-no reason}" ;;
+reason="$(printf '%s\n' "$act_lines" | tail -n 1)"
+details="$(printf '%s\n' "$act_lines" | sed '$d')"
+[ -z "$details" ] || printf '%s\n' "$details"
+case "$act_status" in
+  1|2|3) stack_result version "$act_status" "$reason" ;;
+  *) stack_result version 3 "lib/version.py exited $act_status: ${reason:-no reason}" ;;
 esac

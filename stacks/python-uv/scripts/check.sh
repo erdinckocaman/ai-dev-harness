@@ -11,15 +11,16 @@
 #      makes the build output stale; a changed source file does not. check never builds.
 #   2. Runs ruff on the sources of the Service (lib/check-ruff.py), with the values of the Stack
 #      only (../checks/): the configuration ruff.toml, and exactly the codes of rule-ids.txt.
-#      Each configuration of ruff in the repository and each suppression comment in a source
-#      file have no effect. ruff writes no cache into the repository.
+#      Each configuration of ruff in the repository, each ignore file of the repository
+#      (.gitignore, .ignore, .git/info/exclude) and each suppression comment in a source file
+#      have no effect. ruff writes no cache into the repository.
 #   3. Prints each finding as one line: the rule ID of the guideline, two spaces, the place
 #      (path:row:column), the reason with the code of ruff.
 # No check of this Stack reads the changed files: check reads each source.
 #
 # Exit status: 0 no violation; 1 a violation; 2 an argument; 3 could not run (the precondition
-# does not hold, ruff ended abnormally, or ruff reported a code that rule-ids.txt does not map,
-# for example a file that ruff cannot parse). The last line is the result line (lib/stack.sh of
+# does not hold, ruff ended abnormally, the repository has no Python source, or ruff reported a
+# code that rule-ids.txt does not map, for example a file that ruff cannot parse). The last line is the result line (lib/stack.sh of
 # the kit). Runs on bash 3.2, with the BSD tools and the GNU tools.
 
 set -uo pipefail
