@@ -4,24 +4,32 @@
 # to each edit in the source repository of a Service whose STACK names this Stack.
 # The format is the format of standards/gate-routes.txt (its header). A guideline
 # path starts at the harness root: a guideline of this Stack folder, or of the
-# common tree.
+# common tree. A kind of change that has a guideline in both layers gets a row for
+# each.
 #
 # Check: bash standards/check-routes.sh.
 
+# Base set of this Stack: every guarded edit.
+*                           | stacks/spring-boot-maven/GUIDELINES.md                              | the routing table of this Stack: read it after the common table
+
 # Any Java file, main or test.
-*.java                      | standards/guidelines/java-coding-conventions.md  | you are editing a .java file: format, naming, comments, Lombok, null handling
+*.java                      | stacks/spring-boot-maven/guidelines/java-coding-conventions.md  | you are editing a .java file: format, naming, comments, Lombok, null handling
 
 # Production code and its build: the layer rules decide where a class goes.
-*/src/main/java/*.java      | standards/guidelines/project-structure.md        | you are editing production Java: the layer packages and what each layer may import
-*/pom.xml                   | standards/guidelines/project-structure.md        | you are editing the build: modules, dependencies, versions
-*/src/main/resources/application* | standards/guidelines/project-structure.md  | you are editing application configuration: profiles, properties, secrets
+*/src/main/java/*.java      | stacks/spring-boot-maven/guidelines/project-structure.md        | you are editing production Java: the layer packages and what each layer may import
+*/pom.xml                   | stacks/spring-boot-maven/guidelines/project-structure.md        | you are editing the build: modules, dependencies, versions
+*/src/main/resources/application* | stacks/spring-boot-maven/guidelines/project-structure.md  | you are editing application configuration: profiles, properties, secrets
 
-# Test code: the test source root proves a test, not its kind, so all three apply.
+# Test code: the test source root proves a test, not its kind, so all of them apply.
 # A class name suffix proves nothing: a test-named class under src/main is production code.
-*/src/test/*.java           | standards/guidelines/testing-strategy.md         | you are editing a test: which kind of test, naming, structure, test data
-*/src/test/*.java           | standards/guidelines/unit-testing.md             | you are editing a test: what a unit test isolates and what it may not touch
-*/src/test/*.java           | standards/guidelines/integration-testing.md      | you are editing a test: Spring contexts, containers, data setup
+*/src/test/*.java           | standards/guidelines/testing-strategy.md                        | you are editing a test: which kind of test, naming, test data
+*/src/test/*.java           | stacks/spring-boot-maven/guidelines/testing-strategy.md         | you are editing a test: the test tools, naming, structure
+*/src/test/*.java           | standards/guidelines/unit-testing.md                            | you are editing a test: what a unit test isolates and what it may not touch
+*/src/test/*.java           | stacks/spring-boot-maven/guidelines/unit-testing.md             | you are editing a test: a unit test with no Spring context, and Mockito
+*/src/test/*.java           | stacks/spring-boot-maven/guidelines/integration-testing.md      | you are editing a test: Spring contexts, containers, data setup
 
 # SQL and migrations.
-*.sql                       | standards/guidelines/database-and-flyway.md      | you are editing a .sql file: naming, keys, column types, indexes
-*/db/migration/*            | standards/guidelines/database-and-flyway.md      | you are editing a Flyway migration: versions, file names, what a migration may not do
+*.sql                       | standards/guidelines/database-and-migrations.md                 | you are editing a .sql file: naming, keys, column types, indexes
+*.sql                       | stacks/spring-boot-maven/guidelines/database-and-flyway.md      | you are editing a .sql file: Flyway migrations, JPA and queries
+*/db/migration/*            | standards/guidelines/database-and-migrations.md                 | you are editing a migration: what a migration may not do
+*/db/migration/*            | stacks/spring-boot-maven/guidelines/database-and-flyway.md      | you are editing a Flyway migration: versions, file names

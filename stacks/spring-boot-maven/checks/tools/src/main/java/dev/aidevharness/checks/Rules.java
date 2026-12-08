@@ -26,9 +26,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * The ArchUnit rules of the standards, one entry per rule ID. The rule text lives in
- * standards/guidelines/*.md; the layer values live in architecture.properties of the checks folder of
- * the Stack.
+ * The ArchUnit rules of the standards, one entry per rule ID. The rule text lives in the guidelines
+ * of the Stack (guidelines/*.md of the Stack folder); the layer values live in
+ * architecture.properties of the checks folder of the Stack.
  */
 final class Rules {
 

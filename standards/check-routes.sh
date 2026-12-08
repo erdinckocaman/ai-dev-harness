@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # check-routes.sh
 #
-# Checks that the route files and the routing table of the common tree are
-# consistent:
+# Checks that the route files, the routing tables and the rules of the two layers
+# (the common tree and each Stack) are consistent:
 #   - standards/gate-routes.txt (the common routes) and stacks/<stack>/gate-routes.txt
 #     (the routes of each Stack) are well formed (format: the header of
 #     standards/gate-routes.txt),
@@ -15,7 +15,13 @@
 #   - a '*' row of the common route file names standards/GUIDELINES.md (the gate's
 #     base set starts there),
 #   - every guidelines/*.md path that standards/GUIDELINES.md names exists,
-#   - every file under standards/guidelines/ is named in standards/GUIDELINES.md.
+#   - every file under standards/guidelines/ is named in standards/GUIDELINES.md,
+#   - the same for the routing table of each Stack, stacks/<stack>/GUIDELINES.md: a
+#     path in it starts at the Stack folder, and a Stack that has guidelines has a
+#     routing table,
+#   - no rule ID occurs twice in the whole tree (a rule line starts with - **<ID>**),
+#   - each rule has one check tag: commit-check or review in the common tree,
+#     stack-check or review in a Stack.
 #
 # Usage: bash standards/check-routes.sh [harness-root]
 # The default root is the parent folder of the folder that holds this script.
@@ -118,18 +124,83 @@ for stack_dir in "$ROOT"/stacks/*/; do
   check_route_file "stacks/${stack_dir##*/}/$ROUTE_FILE" "${stack_dir##*/}"
 done
 
-if [ ! -f "$GUIDE" ]; then
-  problem "GUIDELINES.md not found in $DIR"
-else
-  named="$(grep -oE 'guidelines/[A-Za-z0-9_/-]+\.md' "$GUIDE" | sort -u)"
+# check_table <folder from the root>
+# The routing table <folder>/GUIDELINES.md names each guideline of <folder>/guidelines/,
+# and each guidelines/<name>.md path that it names exists in <folder>. The table of a
+# Stack can also name a file of the common tree, standards/guidelines/<name>.md: that
+# file must exist too, but it is not a guideline of the Stack.
+check_table() {
+  local rel="$1" table="$1/GUIDELINES.md" named common path
+  named="$(grep -oE '(^|[^A-Za-z0-9_./-])guidelines/[A-Za-z0-9_/-]+\.md' "$ROOT/$table" \
+    | sed -E 's/^[^g]//' | sort -u)"
   for path in $named; do
-    [ -f "$DIR/$path" ] || problem "GUIDELINES.md names $path, which does not exist"
+    [ -f "$ROOT/$rel/$path" ] || problem "$table names $path, which does not exist"
   done
-  if [ -d "$DIR/guidelines" ]; then
-    for path in $(cd "$DIR" && find guidelines -type f -name '*.md' | sort); do
-      printf '%s\n' "$named" | grep -qxF "$path" || problem "$path is not named in GUIDELINES.md"
+  if [ "$rel" != standards ]; then
+    common="$(grep -oE '(^|[^A-Za-z0-9_./-])standards/guidelines/[A-Za-z0-9_/-]+\.md' "$ROOT/$table" \
+      | sed -E 's/^[^s]//' | sort -u)"
+    for path in $common; do
+      [ -f "$ROOT/$path" ] || problem "$table names $path, which does not exist"
     done
   fi
+  if [ -d "$ROOT/$rel/guidelines" ]; then
+    for path in $(cd "$ROOT/$rel" && find guidelines -type f -name '*.md' | sort); do
+      printf '%s\n' "$named" | grep -qxF "$path" || problem "$rel/$path is not named in $table"
+    done
+  fi
+}
+
+if [ ! -f "$GUIDE" ]; then
+  problem "standards/GUIDELINES.md not found"
+else
+  check_table standards
+fi
+for stack_dir in "$ROOT"/stacks/*/; do
+  [ -d "$stack_dir" ] || continue
+  stack_dir="${stack_dir%/}"
+  rel="stacks/${stack_dir##*/}"
+  if [ -f "$stack_dir/GUIDELINES.md" ]; then
+    check_table "$rel"
+  elif [ -d "$stack_dir/guidelines" ] && [ -n "$(find "$stack_dir/guidelines" -type f -name '*.md')" ]; then
+    problem "$rel/GUIDELINES.md not found: a Stack with guidelines has a routing table"
+  fi
+done
+
+# The rules: each rule ID once in the whole tree, and one check tag of the layer of the
+# file. The files of the common tree come first, so a duplicate names the earlier line.
+# One awk run reads every file, so a duplicate across two files is found.
+guideline_files=()
+while IFS= read -r path; do
+  guideline_files+=("$path")
+done < <(
+  cd "$ROOT" || exit
+  [ ! -d standards/guidelines ] || find standards/guidelines -type f -name '*.md' | sort
+  for stack_dir in stacks/*/guidelines; do
+    [ ! -d "$stack_dir" ] || find "$stack_dir" -type f -name '*.md'
+  done | sort
+)
+if [ "${#guideline_files[@]}" -gt 0 ]; then
+  if ! findings="$(cd "$ROOT" && awk -v q="'" '
+      /^- \*\*[A-Z]+-[0-9]+\*\*/ {
+        id = $0; sub(/^- \*\*/, "", id); sub(/\*\*.*/, "", id)
+        where = FILENAME ":" FNR
+        if (id in seen) print where ": the rule ID " id " is also defined at " seen[id]
+        else seen[id] = where
+        rest = $0; sub(/^- \*\*[^*]*\*\*[ ]*/, "", rest)
+        if (rest !~ /^`[^`]+`/) { print where ": " id " has no check tag"; next }
+        tag = rest; sub(/^`/, "", tag); sub(/`.*/, "", tag)
+        if (FILENAME ~ /^standards\//) {
+          if (tag != "commit-check" && tag != "review")
+            print where ": " id " has the tag " q tag q ": a rule of the common tree has the tag commit-check or review"
+        } else if (tag != "stack-check" && tag != "review") {
+          print where ": " id " has the tag " q tag q ": a rule of a Stack has the tag stack-check or review"
+        }
+      }' "${guideline_files[@]}")"; then
+    problem "the check of the rule IDs and the tags could not run (awk failed)"
+  fi
+  while IFS= read -r finding; do
+    [ -z "$finding" ] || problem "$finding"
+  done <<< "$findings"
 fi
 
 if [ "$errors" -gt 0 ]; then

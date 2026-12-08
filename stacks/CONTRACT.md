@@ -29,6 +29,10 @@ stacks/<stack>/
                       of the sample repository
   gate-routes.txt     the routes of the Stack for the standards gate, in the format of
                       ../standards/gate-routes.txt (its header); mandatory, also with no row
+  GUIDELINES.md       optional: the routing table of the rules of the Stack ("When -> Read");
+                      mandatory when the Stack has guidelines
+  guidelines/*.md     optional: the rules of the Stack, each rule with an ID that is unique in
+                      the copy and the tag stack-check or review (../standards/GUIDELINES.md)
   tests/test-*.sh     optional: the tests of the Stack, through the entry points
 ```
 

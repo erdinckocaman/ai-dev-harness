@@ -87,11 +87,14 @@ check_kind() {
   if [ "$last_code" = 0 ]; then report ok "$label: allowed once the routed set is read"; else report fail "$label: allowed once the routed set is read" "exit $last_code: $last_stderr"; fi
 }
 
-BASE="standards/GUIDELINES.md standards/guidelines/core-principles.md"
-JAVA="standards/guidelines/java-coding-conventions.md"
-STRUCTURE="standards/guidelines/project-structure.md"
-TESTING="standards/guidelines/testing-strategy.md standards/guidelines/unit-testing.md standards/guidelines/integration-testing.md"
-DB="standards/guidelines/database-and-flyway.md"
+# The base set: the common base rows and the routing table of this Stack.
+BASE="standards/GUIDELINES.md standards/guidelines/core-principles.md stacks/$stack/GUIDELINES.md"
+OWN="stacks/$stack/guidelines"
+JAVA="$OWN/java-coding-conventions.md"
+STRUCTURE="$OWN/project-structure.md"
+# A kind of change with a guideline in both layers routes to both.
+TESTING="standards/guidelines/testing-strategy.md $OWN/testing-strategy.md standards/guidelines/unit-testing.md $OWN/unit-testing.md $OWN/integration-testing.md"
+DB="standards/guidelines/database-and-migrations.md $OWN/database-and-flyway.md"
 
 check_kind "main java" k1 "$REPO/orders-core/src/main/java/com/example/orders/web/OrderController.java" "$BASE $JAVA $STRUCTURE"
 check_kind "test java" k2 "$REPO/src/test/java/com/example/orders/service/OrderServiceTest.java" "$BASE $JAVA $TESTING"

@@ -1,10 +1,11 @@
 # Integration testing
 
-Read this file with `testing-strategy.md` when you write a slice test or an
-integration test.
+Read this file with `testing-strategy.md` of this folder and the common
+`standards/guidelines/testing-strategy.md` when you write a slice test or an integration test.
 
 An integration test proves that the parts work together: the Spring wiring, the database, the
-HTTP layer, the calls to other services. Tags: see `../GUIDELINES.md`, "How to read a rule".
+HTTP layer, the calls to other services. Tags: see `../GUIDELINES.md`, "The checks of this
+Stack".
 
 ## Infrastructure
 

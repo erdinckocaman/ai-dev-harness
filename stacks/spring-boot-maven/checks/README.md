@@ -8,9 +8,9 @@ service and builds the check tools, and `check` never builds.
 
 | Check | What it reads | Rules | Values in |
 |---|---|---|---|
-| Checkstyle | `src/main/java` and `src/test/java` of every module (`target/` is skipped) | `checkstyle` tag: JAVA-1 to JAVA-13, JAVA-20, ERR-3, TEST-8 to TEST-10 (test sources only) | `checkstyle.xml` |
-| ArchUnit | `target/classes` of every module that has `src/main/java` | `archunit` tag: STRUCT-1 to STRUCT-4, JAVA-16, JAVA-21, REST-4, REST-10, ERR-1, ERR-7, ERR-14, TIME-1, TIME-4, TIME-6, DB-21 | `architecture.properties` (layers, allowed uses, annotation placement, the layers that STRUCT-3, ERR-7 and DB-21 name) |
-| Migration check | The files that the branch adds, changes, renames or deletes since `origin/<DEFAULT_BRANCH>`, in the working tree, untracked files included | DB-11, DB-12 | `migration.conf` |
+| Checkstyle | `src/main/java` and `src/test/java` of every module (`target/` is skipped) | `stack-check` rules: JAVA-1 to JAVA-8, JAVA-10 to JAVA-13, JAVA-20, ERR-3, TEST-8 to TEST-10 (test sources only) | `checkstyle.xml` |
+| ArchUnit | `target/classes` of every module that has `src/main/java` | `stack-check` rules: STRUCT-1 to STRUCT-4, JAVA-16, JAVA-21, REST-4, REST-10, ERR-1, ERR-7, ERR-14, TIME-1, TIME-4, TIME-6, DB-21 | `architecture.properties` (layers, allowed uses, annotation placement, the layers that STRUCT-3, ERR-7 and DB-21 name) |
+| Migration check | The files that the branch adds, changes, renames or deletes since `origin/<DEFAULT_BRANCH>`, in the working tree, untracked files included | `stack-check` rules: DB-11, DB-12 | `migration.conf` |
 | File header | Every Java source; only when `service.env` sets `FILE_HEADER` | — (opt-in per project) | The `FILE_HEADER` file |
 
 Each finding is one line that starts with the rule ID:
@@ -31,8 +31,8 @@ of `TOOLCHAIN`, no `origin/<DEFAULT_BRANCH>` (run `git fetch origin`), or no
 `@SpringBootApplication` class (the base package of the layers is its package).
 
 - **The values live here.** A limit, a pattern or a layer is in one file of this folder; change
-  it there, not in the script. A rule change also changes the guideline text
-  (`standards/GUIDELINES.md`, "Changing the standards").
+  it there, not in the script. A rule change also changes the guideline text in
+  `../guidelines/` (`standards/GUIDELINES.md`, "Changing the standards").
 - **The tool versions live in `tools/pom.xml`.** `tools/` is a Maven module of the workspace:
   the ArchUnit rules (`dev.aidevharness.checks`) and the classpath of both tools. `build` builds
   it when it is not built, or when a file of it is newer than its build

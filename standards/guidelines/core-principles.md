@@ -15,8 +15,8 @@ kind of file or a kind of change. Tags: see `../GUIDELINES.md`, "How to read a r
   reorder code that the change does not otherwise touch.
 - **CORE-4** `review` — Remove what your change makes unused: code, imports, configuration,
   files. Report dead code that existed before; do not delete it in the same change.
-- **CORE-5** `review` — Use what Spring Boot, the JDK or an existing dependency already gives
-  before you write your own code or add a dependency.
+- **CORE-5** `review` — Use what the framework, the language runtime or an existing dependency
+  already gives before you write your own code or add a dependency.
 
 ## Proof
 

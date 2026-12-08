@@ -31,10 +31,10 @@ ai-dev-harness/
   AGENTS.md  CLAUDE.md  README.md
   kit/                   shared scripts, workflow, acceptance-test conventions and the example
                          project (examples/projects/sample-service/)
-  standards/             GUIDELINES.md (routing table), guidelines/, the values of the commit
-                         check
+  standards/             the common standards: GUIDELINES.md (routing table), guidelines/, the
+                         values of the commit check
   stacks/                the Stack contract (CONTRACT.md) and one folder for each Stack, with its
-                         scripts, its check tools and their values
+                         scripts, its rules and routing table, its check tools and their values
   hooks/                 standards-gate.sh and its test
   docs/agents/           issue tracker, triage labels, domain docs
   docs/adr/              decisions of the harness itself

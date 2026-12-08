@@ -6,7 +6,8 @@ before you edit `pom.xml` or `application*.yml`.
 The structure is a layered architecture. It fits a service with one bounded context and mostly
 CRUD logic. A service that needs another architecture records it in an ADR in
 `projects/<name>/docs/adr/` and lists the rules below that it replaces. Tags: see
-`../GUIDELINES.md`, "How to read a rule".
+`../GUIDELINES.md`, "The checks of this Stack". ArchUnit checks STRUCT-1 to STRUCT-4 on the
+production classes, with the layer values of `../checks/architecture.properties`.
 
 ## Packages and layers
 
@@ -27,9 +28,9 @@ The layer segment can come first (`com.example.orders.web.OrderController`) or a
 segment (`com.example.orders.invoice.web.InvoiceController`). One service uses one of the two
 forms.
 
-- **STRUCT-1** `archunit` — Every production class sits in a layer package, except the
+- **STRUCT-1** `stack-check` — Every production class sits in a layer package, except the
   `@SpringBootApplication` class, which sits in the base package.
-- **STRUCT-2** `archunit` — A layer uses only the layers that this table allows:
+- **STRUCT-2** `stack-check` — A layer uses only the layers that this table allows:
 
   | Layer | May use |
   |---|---|
@@ -40,11 +41,11 @@ forms.
   | `domain` | — |
   | `config` | every layer |
 
-- **STRUCT-3** `archunit` — An annotated class sits in its layer: `@RestController`,
+- **STRUCT-3** `stack-check` — An annotated class sits in its layer: `@RestController`,
   `@Controller` and `@RestControllerAdvice` in `web`; `@Service` in `service`; `@Repository` and
   every subtype of Spring Data `Repository` in `repository`; `@Entity` and `@Embeddable` in
   `domain`; `@Configuration` and `@ConfigurationProperties` in `config`.
-- **STRUCT-4** `archunit` — The feature packages directly below the base package have no
+- **STRUCT-4** `stack-check` — The feature packages directly below the base package have no
   dependency cycle.
 - **STRUCT-5** `review` — Make a class package-private when no other package uses it.
 
