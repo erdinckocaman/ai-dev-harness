@@ -1,0 +1,5 @@
+spring:
+  application:
+    name: items
+server:
+  port: 18080

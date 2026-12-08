@@ -1,6 +1,11 @@
 # One kit, not a copied template
 
 > **Status: Accepted.** (2026-10-08)
+>
+> **Note (2026-12-08):** ADR-0007 supersedes the consequence "The kit assumes one service
+> shape". The kit now serves services of more than one Stack, and the service shape belongs to
+> each Stack (`stacks/<stack>/README.md`). The example project holds no `service.env`: each
+> Stack supplies a sample one. The rest of this decision holds.
 
 The scripts, the workflow and the acceptance-test conventions exist once, in `kit/`. A service
 does not get a copy. It gets a project folder with a small `service.env`: the source repository

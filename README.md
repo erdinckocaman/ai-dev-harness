@@ -4,20 +4,31 @@ An AI coding agent writes code fast, but it does not follow your team's standard
 something makes it. Teams also do not want `CLAUDE.md` files, prompts and agent scripts in
 every service repository.
 
-ai-dev-harness is a workspace that sits beside your Spring Boot services. It keeps the agent
-instructions, the coding standards, the acceptance tests and the tickets of each service in one
-place, and the service repositories stay as the team keeps them. A Claude Code hook, the
+ai-dev-harness is a workspace that sits beside your services. It keeps the agent instructions,
+the coding standards, the acceptance tests and the tickets of each service in one place, and the
+service repositories stay as the team keeps them. Each service is of one **Stack**: the kind of
+service that the harness can build, test and check, for example one language with one build
+tool. The Stacks are the folders in [`stacks/`](stacks/), and you can add one
+([`stacks/CONTRACT.md`](stacks/CONTRACT.md)). A Claude Code hook, the
 standards gate, blocks every edit to a service until the agent has read the guidelines for that
 file. A rule that the agent only reads is a suggestion; this one is enforced.
 
-![The standards gate blocks an edit to a test class until the agent has read the six guidelines that the path routes to](docs/images/standards-gate-blocked.svg)
+![The standards gate blocks an edit to a test class until the agent has read the nine guidelines that the path routes to: the common guidelines and the guidelines of the Stack of the service](docs/images/standards-gate-blocked.svg)
+
+In the picture, `<stack>` is the folder of the Stack of the service.
 
 What you get:
 
-- **The standards gate.** Routes from file paths to guidelines, as data in
-  `standards/gate-routes.txt`. The gate fails closed and has no bypass.
-- **Coding standards.** Guidelines with rule IDs, plus Checkstyle, ArchUnit layer rules and a
-  commit check that run against the service from the harness.
+- **The standards gate.** Routes from file paths to guidelines, as data: the common routes in
+  `standards/gate-routes.txt`, and the routes of each Stack in its folder. The gate fails closed
+  and has no bypass.
+- **Coding standards.** Guidelines with rule IDs in two layers: the common rules for every
+  service, and the rules of each Stack. A commit check and the checks of the Stack run against
+  the service from the harness.
+- **Stacks.** One folder for each kind of service: its operations (detect, build, test, check,
+  version, and an optional start and stop) as scripts, its rules, and a sample repository. The
+  kit scripts, the workflow and the skills call the operations through neutral entry points,
+  and name no build tool. A conformance test proves each Stack on Linux and macOS.
 - **Acceptance tests.** [hurl](https://hurl.dev) suites per service, and scripts that run the
   service locally and test it.
 - **A skill chain.** Spec → tickets → test-first implementation → code review → pull request.
@@ -28,17 +39,21 @@ What you get:
 ```
 ai-dev-harness/
   AGENTS.md  CLAUDE.md  README.md
-  kit/                   shared scripts, workflow, acceptance-test conventions, the example
-                         project (examples/projects/sample-service/) and the ArchUnit runner
-  standards/             GUIDELINES.md (routing table), guidelines/, build-check configs
+  kit/                   shared scripts, workflow, acceptance-test conventions and the example
+                         project (examples/projects/sample-service/)
+  standards/             the common standards: GUIDELINES.md (routing table), guidelines/, the
+                         values of the commit check
+  stacks/                the Stack contract (CONTRACT.md) and one folder for each Stack, with its
+                         scripts, its rules and routing table, its check tools and their values
   hooks/                 standards-gate.sh and its test
   docs/agents/           issue tracker, triage labels, domain docs
   docs/adr/              decisions of the harness itself
+  docs/                  customizing.md, and the steps for a copy made before the Stack contract
   .agents/skills/        the skill catalog (real files)
   .claude/skills/        symlinks to .agents/skills/
   .claude/settings.json  the standards gate hooks
-  .github/workflows/     CI: the five test scripts on every push and pull request
-  scripts/               harness checks (check-skills.sh and its test)
+  .github/workflows/     CI: each test script on Linux and macOS, on every push and pull request
+  scripts/               harness checks (check-skills.sh, check-stacks.sh and their tests)
   projects/<name>/       one folder per service: AGENTS.md, CLAUDE.md, service.env,
                          CODEBASE.md, GLOSSARY.md, docs/adr/, acceptance-tests/, .scratch/;
                          the code stays in its own repository
@@ -52,7 +67,8 @@ project folder of the service it works on.
 This repository is a starter. Make one copy of it for your company or for yourself, then adapt
 the copy: the standards, the gate routes, the build checks and the skills. The starter sends no
 updates to a copy (`docs/adr/0006-starter-copied-once.md`). `docs/customizing.md` lists every
-file to change and the check to run after each change.
+file to change and the check to run after each change. A copy made before the Stack contract
+takes the change by hand: `docs/updating-to-the-stack-contract.md` gives the steps.
 
 ### 1. Make a copy
 
@@ -74,17 +90,12 @@ Do not use a GitHub fork: a fork of a public repository cannot be private.
 
 | Tool | Needed by |
 |---|---|
-| bash 3.2+ with `find`, `grep`, `sed`, `awk` | every script |
-| git | `kit/scripts/check.sh` (the commit check), the `new-project` skill |
+| bash 3.2+ with `find`, `grep`, `sed`, `awk`, `ps` | every script |
+| git | `kit/scripts/check.sh` (the commit check, and the changed files for the check of a Stack), the `new-project` skill |
 | python3 | `hooks/standards-gate.sh` (the standards gate) |
-| JDK 21 or later | `kit/scripts/check.sh` (the ArchUnit runner); `mvn-test.sh` and `run-local.sh` pin JDK 21 |
-| Maven | `kit/scripts/check.sh` (builds `kit/checks/`), `mvn-test.sh`, `run-local.sh` |
+| The toolchain of each Stack: `TOOLCHAIN` in `stacks/<stack>/manifest.env` | `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` for a service of that Stack, and the tests of the Stack |
 | [hurl](https://hurl.dev) 8.x | `kit/scripts/run-suite.sh` (the acceptance suites) |
-| lsof | `kit/scripts/run-local.sh` (the port check; skipped when absent) |
 | [Claude Code](https://claude.com/claude-code) | runs the standards gate hooks |
-
-`mvn-test.sh` and `run-local.sh` find the JDK with `/usr/libexec/java_home`, so they run on
-macOS only today (`kit/README.md`).
 
 ### 3. Set the context7 key
 
@@ -107,13 +118,27 @@ Run each test from the root. Each one ends with its pass and fail count.
 ```bash
 bash hooks/test-standards-gate.sh
 bash scripts/test-check-skills.sh
+bash scripts/test-check-stacks.sh
 bash standards/test-check-routes.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
 bash kit/scripts/test-check.sh
+bash kit/scripts/test-dispatch.sh
+bash stacks/test-conformance.sh
+for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 ```
 
-The first run of `kit/scripts/test-check.sh` builds `kit/checks/` with Maven and downloads its
-dependencies.
+The conformance test and the tests of each Stack build the sample repository of each Stack.
+They need the toolchain of each Stack (`TOOLCHAIN` in `stacks/<stack>/manifest.env`), and
+their first run downloads the dependencies of the samples and of the check tools of each Stack.
+`kit/scripts/test-check.sh` needs only git.
+
+Then run the three data checks on the tree. Each one ends with `OK`:
+
+```bash
+bash scripts/check-skills.sh
+bash scripts/check-stacks.sh
+bash standards/check-routes.sh
+```
 
 ### 6. Add your first service
 
@@ -123,8 +148,10 @@ Clone the service repository on your machine. In a Claude Code session at the ro
 /new-project <path to the service repository>
 ```
 
-The skill creates `projects/<name>/` from the kit's example project and fills `service.env`
-from the repository. It leaves every change uncommitted for your review.
+The skill selects the Stack of the service (the one Stack that accepts the repository; name it
+with `--stack` when more than one accepts), creates `projects/<name>/` from the kit's example
+project, and fills `service.env` from the repository. It leaves every change uncommitted for your
+review.
 
 ### 7. Customize the copy
 

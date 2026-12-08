@@ -1,10 +1,11 @@
 # REST API
 
 Read this file before you add or change an HTTP endpoint, a request or response
-type, or a status code. Review entry point: the "Review checklist" section at the end.
+type, or a status code. Review entry point: the "Review checklist" section at the end. The Stack
+of the service adds its own rules and its own checklist for the same change: read the REST row of
+its routing table, `stacks/<stack>/GUIDELINES.md`.
 
 Tags: see `../GUIDELINES.md`, "How to read a rule". Error bodies: `error-handling-and-logging.md`.
-Date and time values: `time-and-time-zones.md`.
 
 ## Resources and paths
 
@@ -15,8 +16,6 @@ Date and time values: `time-and-time-zones.md`.
   field are `lowerCamelCase`.
 - **REST-3** `review` — Every path starts with the major version: `/api/v1/…`. A breaking
   change gets a new major version (REST-16).
-- **REST-4** `archunit` — Map a handler method with `@GetMapping`, `@PostMapping`,
-  `@PutMapping`, `@PatchMapping` or `@DeleteMapping`. Use `@RequestMapping` only on the class.
 - **REST-5** `review` — An ID in a path or a body is an opaque string or a UUID. Do not expose a
   sequential database key.
 - **REST-6** `review` — A URL holds no secret and no personal data. Send them in a header or the
@@ -43,24 +42,6 @@ Date and time values: `time-and-time-zones.md`.
 
 - **REST-9** `review` — An error never returns `2xx`. A success never carries an error object.
 
-## Request and response types
-
-- **REST-10** `archunit` — A controller never takes or returns a JPA entity. The parameters and
-  the return type of a public `@RestController` method are not annotated `@Entity`. The review
-  also checks generic types, such as `List<Order>` and `ResponseEntity<Order>`.
-- **REST-11** `review` — Request and response types are records in the `web` layer. One request
-  type per operation; do not reuse a create request for an update.
-- **REST-12** `review` — Validate a request body with `@Valid` and Bean Validation constraints on
-  the record. Put constraints on path and query parameters too.
-- **REST-13** `review` — A list endpoint pages its result: query parameters `page` (from 0) and
-  `size` (default 20, maximum 100: `spring.data.web.pageable.max-page-size=100`), and
-  `sort=<field>,asc|desc`. The response is the Spring Data `PagedModel`:
-  `{"content": [...], "page": {"size", "number", "totalElements", "totalPages"}}`. Return
-  `new PagedModel<>(page)`, or set `pageSerializationMode = VIA_DTO` on
-  `@EnableSpringDataWebSupport`. Do not serialize a `PageImpl`.
-- **REST-14** `review` — Leave a field that has no value out of the JSON:
-  `spring.jackson.default-property-inclusion=non_null`. An empty list is `[]`, never left out.
-
 ## Compatibility
 
 - **REST-15** `review` — Within a major version, make only additive changes: a new endpoint, a
@@ -68,22 +49,17 @@ Date and time values: `time-and-time-zones.md`.
 - **REST-16** `review` — Removing or renaming a field, changing its type or meaning, making an
   optional field required, or changing a status code is a breaking change. It needs a new major
   version or an agreed migration with every client.
-- **REST-17** `review` — Ignore unknown fields in a request. Do not enable
-  `FAIL_ON_UNKNOWN_PROPERTIES`.
 - **REST-18** `review` — Update the project's hurl acceptance suite in the same change
   (`kit/WORKFLOW.md`, close-out table).
 
 ## Review checklist
 
-Walk this list for every changed endpoint. Mark each item pass or fail in the review.
+Walk this list for every changed endpoint. Mark each item pass or fail in the review. Then walk
+the checklist of the Stack.
 
-1. Path, method and naming follow REST-1 to REST-4.
+1. Path, method and naming follow REST-1 to REST-3.
 2. No sequential key, secret or personal data in the URL (REST-5, REST-6).
 3. Each outcome returns the status of REST-8; no error with `2xx` (REST-9).
-4. No entity in or out; request and response are web-layer records (REST-10, REST-11).
-5. Input is validated; a validation failure returns `400` with a Problem Details body (REST-12,
-   ERR-8).
-6. A list endpoint pages and sorts as REST-13 says.
-7. Date and time fields follow TIME-8.
-8. The change is additive, or it is a new major version (REST-15, REST-16).
-9. The hurl suite covers the new or changed contract (REST-18).
+4. A validation failure returns `400` with a Problem Details body (ERR-8).
+5. The change is additive, or it is a new major version (REST-15, REST-16).
+6. The hurl suite covers the new or changed contract (REST-18).

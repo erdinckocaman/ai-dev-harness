@@ -48,7 +48,8 @@ expect 1 "absolute link fails" "$t"
 t=$(new_tree copy); rm "$t/.claude/skills/tdd"; cp -R "$t/.agents/skills/tdd" "$t/.claude/skills/tdd"
 expect 1 "copied directory instead of link fails" "$t"
 
-t=$(new_tree badname); sed -i '' 's/^name: tdd/name: other/' "$t/.agents/skills/tdd/SKILL.md"
+t=$(new_tree badname); sed 's/^name: tdd/name: other/' "$t/.agents/skills/tdd/SKILL.md" > "$t/SKILL.md.new" &&
+  mv "$t/SKILL.md.new" "$t/.agents/skills/tdd/SKILL.md"
 expect 1 "frontmatter name differs from folder fails" "$t"
 
 t=$(new_tree project); mkdir -p "$t/projects/svc/.agents/skills/x" "$t/projects/svc/.claude/skills"
@@ -114,6 +115,22 @@ expect 0 "standard root folders are not skill references" "$t"
 t=$(new_tree unknown-command)
 printf '\nThen run /deploy-everything.\n' >> "$t/.agents/skills/tdd/SKILL.md"
 expect 1 "an unknown /name still fails" "$t"
+
+# A skill calls the neutral entry points in kit/scripts/, never a script of a Stack
+# (stacks/CONTRACT.md). Other files of stacks/ can be named.
+for ref in 'Run stacks/toy/scripts/build.sh first.' 'Then run `stacks/toy/scripts/lib/helper.sh`.' \
+  'Run ../../stacks/toy/scripts/start.sh.' 'Its header is in stacks/<stack>/scripts/test.sh.'; do
+  t=$(new_tree "stackscript$((pass + fail))")
+  printf '\n%s\n' "$ref" >> "$t/.agents/skills/tdd/SKILL.md"
+  expect 1 "a script of a Stack fails: $ref" "$t"
+done
+t=$(new_tree entrypoints)
+cat >> "$t/.agents/skills/tdd/SKILL.md" <<'TXT'
+
+Run kit/scripts/build.sh, then kit/scripts/test.sh. Read stacks/CONTRACT.md and the
+notes in stacks/<stack>/CODEBASE-NOTES.md; the tests are in stacks/test-conformance.sh.
+TXT
+expect 0 "the entry points and the other files of stacks/ pass" "$t"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -1,28 +1,35 @@
 #!/usr/bin/env bash
 #
-# new-project.sh — create the project folder projects/<name>/ of one Spring Boot Maven service
-# from the kit's example project, kit/examples/projects/sample-service/. The new-project skill
-# drives it; its SKILL.md says what the agent does around it.
+# new-project.sh — create the project folder projects/<name>/ of one service from the kit's
+# example project, kit/examples/projects/sample-service/. The new-project skill drives it; its
+# SKILL.md says what the agent does around it. It is the entry point of the operation detect
+# (stacks/CONTRACT.md, "detect"), and it names no Stack and no build tool.
 #
 # The script:
-#   1. stops when the repository is not the top folder of a git repository with a root pom.xml;
-#   2. discovers the service.env values from the repository content (the pom.xml files, the
-#      @SpringBootApplication class, the application configuration, k8s/helm/, origin/HEAD),
-#      and leaves a value empty, with a finding, when it cannot find it;
-#   3. runs the fit check: what the kit scripts do not support in this repository;
-#   4. creates each file of the example that is absent in projects/<name>/: service.env is
-#      written from the discovered values, the example's identity (name, source repository,
-#      mainline, port) is replaced, and the sample service's own suites, gates, remote targets
-#      and glossary terms are left out. GLOSSARY.md, docs/adr/ and .scratch/ start empty. It
-#      never overwrites a file, and it never runs git.
+#   1. stops when the repository is not the top folder of a git repository;
+#   2. selects the Stack of the service (stacks/CONTRACT.md, "How a Stack is selected"): the
+#      Stack of --stack, else the one Stack whose detect accepts the repository. It stops
+#      before any write when no Stack accepts, when more than one accepts, and when a Stack
+#      cannot answer;
+#   3. takes the service.env values: the common values that it discovers itself (SOURCE_REPO,
+#      and DEFAULT_BRANCH from origin/HEAD), STACK, and the value lines of detect. The findings
+#      of detect, and its own, go into "Known limits" of AGENTS.md;
+#   4. creates each file of the example that is absent in projects/<name>/, and service.env:
+#      the example's identity (name, source repository, mainline, port) is replaced, and the
+#      sample service's own suites, gates, remote targets and glossary terms are left out.
+#      GLOSSARY.md, docs/adr/ and .scratch/ start empty. It never overwrites a file, and it
+#      never runs git.
 #
 # Usage:
-#   new-project.sh [--dry-run] [--name <project>] <repository path>
+#   new-project.sh [--dry-run] [--name <project>] [--stack <stack>] <repository path>
 #
 #   <repository path>   The service's source repository (a leading ~/ is expanded).
-#   --dry-run           Discover, check and report; write nothing.
+#   --dry-run           Select the Stack, discover and report; write nothing.
 #   --name <project>    The project folder name. Default: the project whose service.env names
-#                       this repository, else the repository folder name.
+#                       this repository and this Stack, else the repository folder name.
+#   --stack <stack>     The Stack of the service, a folder in stacks/. Default: the one Stack
+#                       whose detect accepts the repository. Name it when more than one Stack
+#                       accepts, or to register one repository as two services of two Stacks.
 #
 # The projects folder is projects/ of the harness that holds this script.
 # Exit status: 0 done, 1 stopped before any write, 2 usage error, 3 a write failed (a second
@@ -33,13 +40,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 HARNESS_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd -P)"
 EXAMPLE="$HARNESS_ROOT/kit/examples/projects/sample-service"
-PROJECTS_DIR="$HARNESS_ROOT/projects"
-# The one service.env parser and key list (service_env_get, service_env_var).
+# The one service.env and manifest parser (service_env_get, service_env_var, stack_manifest_load,
+# stack_contract_check, stack_folders), and the projects and Stack folders of the harness.
 # shellcheck source=../../../../kit/scripts/lib/service-env.sh
 source "$HARNESS_ROOT/kit/scripts/lib/service-env.sh"
-# The root version, read as set-version.sh reads it (pom_root_version).
-# shellcheck source=../../../../kit/scripts/lib/pom.sh
-source "$HARNESS_ROOT/kit/scripts/lib/pom.sh"
+PROJECTS_DIR="$MS_KIT_PROJECTS_DIR"
 
 usage() {
   sed -n '/^# Usage:/,/^# Exit status/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -58,21 +63,25 @@ stop() {
   exit 1
 }
 
+# stop_answers <message>: stop, with the answer of each Stack that was asked.
+stop_answers() {
+  echo "stopped: $*" >&2
+  answer_lines >&2
+  echo "Nothing was written." >&2
+  exit 1
+}
+
 write_failed() {
   echo "error: $*" >&2
   echo "A second run creates what is still absent." >&2
   exit 3
 }
 
-# A YAML or properties value without its trailing comment, its trailing spaces and its quotes.
-clean_value() {
-  sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^["'\'']//; s/["'\'']$//'
-}
-
 # --- Arguments --------------------------------------------------------------------------------
 
 dry_run=0
 name=""
+stack_arg=""
 repo_arg=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -80,6 +89,9 @@ while [ $# -gt 0 ]; do
     --name)
       [ $# -ge 2 ] || usage_error "--name requires a project name"
       name="$2"; shift 2 ;;
+    --stack)
+      [ $# -ge 2 ] || usage_error "--stack requires a Stack name"
+      stack_arg="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) usage_error "unknown option: $1" ;;
     *)
@@ -93,7 +105,16 @@ if [ -n "$name" ]; then
     */*|.*|*[[:space:]]*) usage_error "invalid project name: '$name' (expected a folder name)" ;;
   esac
 fi
-[ -f "$EXAMPLE/service.env" ] || stop "no example project at $EXAMPLE"
+if [ -n "$stack_arg" ]; then
+  # Only lowercase letters, digits and hyphens, as in load_stack of lib/service-env.sh: no path.
+  case "$stack_arg" in
+    *[!"$MS_KIT_LOWER$MS_KIT_DIGITS"-]*) stack_ok=0 ;;
+    *) stack_ok=1; [ -d "$MS_KIT_STACKS_DIR/$stack_arg" ] || stack_ok=0 ;;
+  esac
+  [ "$stack_ok" -eq 1 ] ||
+    usage_error "--stack $stack_arg names no Stack folder. The Stack folders in $MS_KIT_STACKS_DIR: $(stack_folders)"
+fi
+[ -f "$EXAMPLE/AGENTS.md" ] || stop "no example project at $EXAMPLE"
 
 # --- The repository ---------------------------------------------------------------------------
 
@@ -105,161 +126,155 @@ esac
 repo="$(cd "$repo" && pwd -P)"
 [ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$repo" ] ||
   stop "$repo is not the top folder of a git repository."
-[ -f "$repo/pom.xml" ] || stop "$repo has no root pom.xml: it is not a Maven service."
 
-# The SOURCE_REPO of a service.env, as the kit scripts read it.
-source_repo_of() {
-  service_env_get "$1" SOURCE_REPO
-}
+# --- The Stack --------------------------------------------------------------------------------
+# Each Stack answers for itself through its detect (stacks/CONTRACT.md, "detect"). Exactly one
+# acceptance selects the Stack. There is no order of preference and no default Stack.
 
-is_this_repo() {
-  [ -n "$1" ] && [ -d "$1" ] && [ "$(cd "$1" && pwd -P)" = "$repo" ]
-}
-
-# --- Discovery --------------------------------------------------------------------------------
-# Every value comes from the repository content. A value that cannot be found stays empty, and
-# a finding says why and which tool needs it.
-
-findings=()
-finding() { findings+=("$1"); }
-
-# The root pom's own <artifactId>: the first one outside the <parent> block.
-pom_own() {
-  awk -v tag="$1" '
-    /<parent>/ { in_parent = 1 }
-    in_parent { if (/<\/parent>/) in_parent = 0; next }
-    match($0, "<" tag ">[^<]+</" tag ">") {
-      print substr($0, RSTART + length(tag) + 2, RLENGTH - 2 * length(tag) - 5); exit
-    }
-  ' "$repo/pom.xml"
-}
-root_artifact_id="$(pom_own artifactId)"
-[ -n "$root_artifact_id" ] ||
-  finding "\`ROOT_ARTIFACT_ID\` is empty: the root \`pom.xml\` has no \`<artifactId>\` of its own. \`set-version.sh\` needs it."
-root_version=""
-[ -z "$root_artifact_id" ] || root_version="$(pom_root_version "$repo/pom.xml" "$root_artifact_id")"
-
-# The modules that hold a @SpringBootApplication class under src/main ("." is the root).
-mains=()
-while IFS= read -r file; do
-  mains+=("${file#"$repo"/}")
-done < <(find "$repo" \( -name target -o -name .git -o -name node_modules \) -prune -o \
-  -type f \( -name '*.java' -o -name '*.kt' \) -path '*/src/main/*' -print0 2>/dev/null |
-  xargs -0 grep -lE '^[[:space:]]*@SpringBootApplication' 2>/dev/null | LC_ALL=C sort)
-
-module_of() {
-  case "$1" in
-    src/main/*) echo . ;;
-    *) echo "${1%%/src/main/*}" ;;
+# ask_stack <stack dir>: runs the detect of the Stack on the repository. Sets answer to
+# "accepts", "refuses" or "cannot answer", and answer_reason. When the Stack accepts, sets
+# answer_values (the value lines, one KEY=value for each line) and answer_findings (the text of
+# each finding line, one for each line).
+ask_stack() {
+  local dir="$1" script="$1/scripts/detect.sh" output status=0 line
+  answer="cannot answer" answer_reason="" answer_values="" answer_findings=""
+  if ! stack_manifest_load "$dir" 2>/dev/null; then
+    answer_reason="$( (stack_manifest_load "$dir" 2>&1 || true) | sed 's/^error: //' | tail -n 1)"
+    return
+  fi
+  if ! stack_contract_check "${dir##*/}" 2>/dev/null; then
+    answer_reason="$( (stack_contract_check "${dir##*/}" 2>&1 || true) | sed 's/^error: //' | tr '\n' ' ')"
+    answer_reason="${answer_reason% }"
+    return
+  fi
+  if [ ! -f "$script" ] || [ ! -x "$script" ]; then
+    answer_reason="the Stack has no executable detect script: $script"
+    return
+  fi
+  output="$(MS_KIT_STACK="${dir##*/}" MS_KIT_STACK_DIR="$dir" MS_KIT_LIB_DIR="$MS_KIT_SCRIPTS_DIR/lib" \
+    MS_KIT_TOOLCHAIN="$stack_toolchain" "$script" "$repo" </dev/null 2>&1)" || status=$?
+  line="$(printf '%s\n' "$output" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+  case "$status" in
+    0) parse_detect "$output" ;;
+    1)
+      answer="refuses"
+      answer_reason="${line#detect: failed: }"
+      answer_reason="${answer_reason:-its detect gives no reason}"
+      ;;
+    *) answer_reason="its detect exited $status: ${line:-no output}" ;;
   esac
 }
 
-modules=()
-for file in ${mains[@]+"${mains[@]}"}; do
-  module="$(module_of "$file")"
-  case " ${modules[*]-} " in *" $module "*) ;; *) modules+=("$module") ;; esac
-done
-
-container_module=""
-if [ ${#modules[@]} -eq 1 ]; then
-  container_module="${modules[0]}"
-elif [ ${#modules[@]} -gt 1 ]; then
-  containers=()
-  for module in "${modules[@]}"; do
-    case "$module" in *-container) containers+=("$module") ;; esac
-  done
-  if [ ${#containers[@]} -eq 1 ]; then
-    container_module="${containers[0]}"
-  else
-    finding "\`CONTAINER_MODULE\` is empty: ${#modules[@]} modules hold a \`@SpringBootApplication\` class (${modules[*]}). \`run-local.sh\` needs the one it launches."
-  fi
-else
-  finding "\`CONTAINER_MODULE\` and \`MAIN_CLASS\` are empty: no \`@SpringBootApplication\` class under \`src/main\`. \`run-local.sh\` needs both."
-fi
-
-main_class=""
-service_name=""
-service_port=""
-if [ -n "$container_module" ]; then
-  classes=()
-  for file in "${mains[@]}"; do
-    [ "$(module_of "$file")" = "$container_module" ] || continue
-    file="$(basename "$file")"
-    classes+=("${file%.*}")
-  done
-  if [ ${#classes[@]} -eq 1 ]; then
-    main_class="${classes[0]}"
-  else
-    finding "\`MAIN_CLASS\` is empty: ${#classes[@]} classes carry \`@SpringBootApplication\` in \`$container_module\`. \`run-local.sh --stop\` needs it."
-  fi
-
-  if [ "$container_module" = . ]; then
-    service_name="$root_artifact_id"
-    resources="src/main/resources"
-    finding "A single-module service: \`CONTAINER_MODULE\` is \`.\`, the root project, which \`run-local.sh\` launches with \`mvn -pl .\`; the kit assumes a multi-module reactor."
-  else
-    service_name="$(basename "$container_module")"
-    service_name="${service_name%-container}"
-    resources="$container_module/src/main/resources"
-  fi
-
-  # server.port of the module's base configuration, as written: the first YAML document's
-  # server: block (or a flat server.port key), else application.properties.
-  port_raw=""
-  port_file=""
-  for file in application.yml application.yaml application.properties; do
-    [ -f "$repo/$resources/$file" ] || continue
-    case "$file" in
-      *.properties)
-        port_raw="$(sed -n -E 's/^[[:space:]]*server\.port[[:space:]]*[=:][[:space:]]*//p' \
-          "$repo/$resources/$file" | head -n 1 | clean_value)" ;;
-      *)
-        port_raw="$(awk '
-          /^---/ { if (content) exit; next }
-          /^[[:space:]]*(#|$)/ { next }
-          { content = 1 }
-          /^[^[:space:]]/ {
-            in_server = ($0 ~ /^server:[[:space:]]*(#.*)?$/)
-            child = 0
-            if ($0 ~ /^server\.port:/) { sub(/^server\.port:[[:space:]]*/, ""); print; exit }
-            next
-          }
-          in_server {
-            match($0, /^[[:space:]]+/)
-            if (!child) child = RLENGTH
-            if (RLENGTH == child && $0 ~ /^[[:space:]]+port:/) {
-              sub(/^[[:space:]]+port:[[:space:]]*/, ""); print; exit
-            }
-          }
-        ' "$repo/$resources/$file" | clean_value)" ;;
+# parse_detect <output>: checks the output of a detect that exited 0 against the contract: one
+# value line for each key of SERVICE_ENV_KEYS (stack_keys) and finding lines, nothing else.
+parse_detect() {
+  local line key seen="" rc
+  while IFS= read -r line; do
+    case "$line" in
+      '') continue ;;
+      "finding: "*)
+        answer_findings="$answer_findings${line#finding: }"$'\n'
+        continue
+        ;;
     esac
-    if [ -n "$port_raw" ]; then
-      port_file="$resources/$file"
-      break
+    rc=0
+    service_env_split "$line" || rc=$?
+    key="$service_env_key"
+    if [ "$rc" -ne 0 ] || ! in_list "$key" "$stack_keys"; then
+      answer_reason="its detect exited 0 with a line that is not a value line of a key of SERVICE_ENV_KEYS nor a finding line: $line"
+      return
+    fi
+    if in_list "$key" "$seen"; then
+      answer_reason="its detect gives two value lines for $key"
+      return
+    fi
+    seen="$seen $key"
+    answer_values="$answer_values$key=$service_env_value"$'\n'
+  done <<EOF
+$1
+EOF
+  for key in $stack_keys; do
+    if ! in_list "$key" "$seen"; then
+      answer_reason="its detect exited 0 with no value line for $key"
+      return
     fi
   done
-  if [ -z "$port_raw" ]; then
-    service_port=8080
-  elif [[ "$port_raw" =~ ^[0-9]+$ ]]; then
-    service_port="$port_raw"
-  elif [[ "$port_raw" =~ ^\$\{[A-Za-z0-9_.-]+:([0-9]+)\}$ ]]; then
-    service_port="${BASH_REMATCH[1]}"
-    finding "\`SERVICE_PORT\` is \`$service_port\`, the default of \`server.port: $port_raw\` in \`$port_file\`: an environment that sets the variable moves the port."
-  else
-    finding "\`SERVICE_PORT\` is empty: \`server.port\` in \`$port_file\` is \`$port_raw\`, not a literal port. \`run-local.sh\` and \`acceptance-tests/environments/local.env\` need it."
-  fi
+  answer="accepts"
+}
+
+# The answer of each Stack that was asked, in the order of the folders.
+asked=() answers=() reasons=() values=() stack_findings=()
+accepted=()
+if [ -n "$stack_arg" ]; then
+  dirs=("$MS_KIT_STACKS_DIR/$stack_arg")
+else
+  dirs=()
+  for dir in "$MS_KIT_STACKS_DIR"/*/; do
+    if [ -d "$dir" ]; then dirs+=("${dir%/}"); fi
+  done
+  [ ${#dirs[@]} -gt 0 ] || stop "no Stack folder in $MS_KIT_STACKS_DIR."
+fi
+# unsure: 1 when a Stack cannot answer.
+unsure=0
+for dir in "${dirs[@]}"; do
+  ask_stack "$dir"
+  asked+=("${dir##*/}")
+  answers+=("$answer")
+  reasons+=("$answer_reason")
+  values+=("$answer_values")
+  stack_findings+=("$answer_findings")
+  case "$answer" in
+    accepts) accepted+=("${dir##*/}") ;;
+    refuses) ;;
+    *) unsure=1 ;;
+  esac
+done
+
+# The answer of each Stack, one line for each.
+answer_lines() {
+  local i
+  for i in "${!asked[@]}"; do
+    if [ "${answers[$i]}" = accepts ]; then
+      printf '  %s: accepts\n' "${asked[$i]}"
+    else
+      printf '  %s: %s: %s\n' "${asked[$i]}" "${answers[$i]}" "${reasons[$i]}"
+    fi
+  done
+}
+
+if [ -n "$stack_arg" ]; then
+  [ "${answers[0]}" = accepts ] ||
+    stop_answers "the Stack $stack_arg, given with --stack, does not accept $repo:"
+  stack_source="given with --stack"
+elif [ "$unsure" -eq 1 ]; then
+  stop_answers "a Stack cannot answer for $repo, so the selection is not certain. Repair the Stack, or name the Stack of the service with --stack <stack>. The answer of each Stack:"
+elif [ ${#accepted[@]} -eq 0 ]; then
+  stop_answers "no Stack accepts $repo. The answer of each Stack:"
+elif [ ${#accepted[@]} -gt 1 ]; then
+  list="$(printf '%s, ' "${accepted[@]}")"
+  stop_answers "more than one Stack accepts $repo: ${list%, }. Name the Stack of the service with --stack <stack>. To register the repository as one service of each Stack, run once for each Stack, with --stack and --name. The answer of each Stack:"
+else
+  stack_source="the one Stack that accepts"
 fi
 
-charts=()
-for dir in "$repo"/k8s/helm/*/; do
-  [ -d "$dir" ] && charts+=("$(basename "$dir")")
+# The selected Stack: its manifest, its value lines and its findings.
+for i in "${!asked[@]}"; do
+  [ "${answers[$i]}" = accepts ] || continue
+  stack="${asked[$i]}"
+  stack_values="${values[$i]}"
+  findings_text="${stack_findings[$i]}"
 done
-helm_chart=""
-if [ ${#charts[@]} -eq 1 ]; then
-  helm_chart="${charts[0]}"
-elif [ ${#charts[@]} -gt 1 ]; then
-  finding "\`HELM_CHART\` is empty: \`k8s/helm/\` holds ${#charts[@]} charts (${charts[*]})."
-fi
+stack_manifest_load "$MS_KIT_STACKS_DIR/$stack"
+
+findings=()
+while IFS= read -r text; do
+  if [ -n "$text" ]; then findings+=("$text"); fi
+done <<EOF
+$findings_text
+EOF
+finding() { findings+=("$1"); }
+
+# --- The common values ------------------------------------------------------------------------
 
 default_branch="$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"
 default_branch="${default_branch#origin/}"
@@ -272,38 +287,34 @@ case "$repo" in
   *) source_repo="$repo" ;;
 esac
 
-# --- Fit check --------------------------------------------------------------------------------
-# What the kit scripts do not support. The root version comes from pom_root_version, the
-# reader of set-version.sh.
-
-if [ -z "$root_version" ]; then
-  finding "The root \`pom.xml\` has no \`<version>\` after its own \`<artifactId>\`: \`set-version.sh\` cannot read the current version."
-elif ! [[ "$root_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  finding "The root version \`$root_version\` is not strict \`MAJOR.MINOR.PATCH\`: \`set-version.sh\` rejects it."
-fi
-for chart in ${charts[@]+"${charts[@]}"}; do
-  chart_file="k8s/helm/$chart/Chart.yaml"
-  [ -f "$repo/$chart_file" ] || continue
-  app_version="$(sed -n -E 's/^[[:space:]]*appVersion:[[:space:]]*//p' "$repo/$chart_file" |
-    head -n 1 | clean_value)"
-  if [ -z "$app_version" ]; then
-    finding "\`$chart_file\` has no \`appVersion\`: \`set-version.sh\` stops on it."
-  elif [ -n "$root_version" ] && [ "$app_version" != "$root_version" ]; then
-    finding "The Helm \`appVersion\` \`$app_version\` differs from the root version \`$root_version\` (\`$chart_file\`): a \`set-version.sh\` run rewrites it."
-  fi
-done
+# The values, in the svc_ variables of lib/service-env.sh.
+service_env_clear
+svc_stack="$stack"
+svc_repo="$source_repo"
+svc_default_branch="$default_branch"
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  printf -v "$(service_env_var "${line%%=*}")" '%s' "${line#*=}"
+done <<EOF
+$stack_values
+EOF
 
 # --- The project name -------------------------------------------------------------------------
-# An existing project whose service.env names this repository wins, so a second run completes
-# that project.
+# An existing project whose service.env names this repository and this Stack wins, so a second
+# run completes that project.
+
+is_this_repo() {
+  [ -n "$1" ] && [ -d "$1" ] && [ "$(cd "$1" && pwd -P)" = "$repo" ]
+}
 
 name_source="given"
 if [ -z "$name" ]; then
   for env_file in "$PROJECTS_DIR"/*/service.env; do
     [ -f "$env_file" ] || continue
-    if is_this_repo "$(source_repo_of "$env_file")"; then
+    if is_this_repo "$(service_env_get "$env_file" SOURCE_REPO)" &&
+      [ "$(service_env_get "$env_file" STACK)" = "$stack" ]; then
       name="$(basename "$(dirname "$env_file")")"
-      name_source="its service.env names this repository"
+      name_source="its service.env names this repository and this Stack"
       break
     fi
   done
@@ -318,12 +329,15 @@ case "$project_dir" in
   *) project_shown="$project_dir" ;;
 esac
 
-# An existing folder is completed only when it is this repository's project: service.env,
-# written first, names the repository.
+# An existing folder is completed only when it is the project of this repository and this
+# Stack: service.env, written first, names both.
 if [ -f "$project_dir/service.env" ]; then
-  value="$(source_repo_of "$project_dir/service.env")"
+  value="$(service_env_get "$project_dir/service.env" SOURCE_REPO)"
   is_this_repo "$value" ||
     stop "$project_shown/service.env names another repository (${value:-none}). Choose another project name with --name."
+  value="$(service_env_get "$project_dir/service.env" STACK)"
+  [ "$value" = "$stack" ] ||
+    stop "$project_shown/service.env names this repository with the Stack ${value:-none}, not $stack: it is another service of the repository. Choose another project name with --name."
 elif [ -d "$project_dir" ] && [ -n "$(ls -A "$project_dir")" ]; then
   stop "$project_shown/ exists and has no service.env: it is not a service project. Choose another project name with --name."
 fi
@@ -331,32 +345,20 @@ fi
 # --- Rendering --------------------------------------------------------------------------------
 
 # The example's identity, replaced in the files that are copied from it.
-example_value() {
-  sed -n "s/^$1=//p" "$EXAMPLE/service.env" | head -n 1
-}
 example_name="$(sed -n '1s/^# \(.*\) — AGENTS\.md$/\1/p' "$EXAMPLE/AGENTS.md")"
 [ -n "$example_name" ] || stop "the title of $EXAMPLE/AGENTS.md is not '# <name> — AGENTS.md'"
-example_repo="$(example_value SOURCE_REPO)"
-example_branch="$(example_value DEFAULT_BRANCH)"
-example_port="$(example_value SERVICE_PORT)"
+example_repo="$(sed -n 's/^Source repository: `\([^`]*\)` (mainline `[^`]*`).*/\1/p' "$EXAMPLE/AGENTS.md" | head -n 1)"
+example_branch="$(sed -n 's/^Source repository: `[^`]*` (mainline `\([^`]*\)`).*/\1/p' "$EXAMPLE/AGENTS.md" | head -n 1)"
+[ -n "$example_repo" ] && [ -n "$example_branch" ] ||
+  stop "$EXAMPLE/AGENTS.md has no line 'Source repository: \`<path>\` (mainline \`<branch>\`)'"
+example_port="$(sed -n 's/.*localhost:\([0-9][0-9]*\).*/\1/p' \
+  "$EXAMPLE/acceptance-tests/environments/local.env" 2>/dev/null | head -n 1)"
 
-# The discovered values, in the svc_ variables of lib/service-env.sh. FILE_HEADER is never
-# discovered: it stays empty.
-service_env_clear
-svc_repo="$source_repo"
-svc_name="$service_name"
-svc_port="$service_port"
-svc_container_module="$container_module"
-svc_main_class="$main_class"
-svc_helm_chart="$helm_chart"
-svc_root_artifact_id="$root_artifact_id"
-svc_default_branch="$default_branch"
-
-# The value of a service.env key: discovered for service.env, marked when empty elsewhere.
+# The value of a service.env key; empty when not found, or when the Stack has no such key.
 value_of() {
   local var
   var="$(service_env_var "$1")"
-  if [ -n "$var" ]; then printf '%s\n' "${!var}"; fi
+  printf '%s\n' "${!var-}"
 }
 shown_value() {
   local value
@@ -364,14 +366,19 @@ shown_value() {
   printf '%s\n' "${value:-<$1 not found>}"
 }
 
+# service.env: the common keys, then the value lines of detect, in their order.
 render_service_env() {
-  local line key
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      [A-Z]*=*) key="${line%%=*}"; printf '%s=%s\n' "$key" "$(value_of "$key")" ;;
-      *) printf '%s\n' "$line" ;;
-    esac
-  done <"$EXAMPLE/service.env"
+  local line
+  echo "# Read by the kit scripts. One KEY=value per line, no quotes; never sourced."
+  echo "# The common keys, then the keys of the Stack, as its detect found them; an empty value was not found."
+  printf 'STACK=%s\n' "$svc_stack"
+  printf 'SOURCE_REPO=%s\n' "$svc_repo"
+  printf 'DEFAULT_BRANCH=%s\n' "$svc_default_branch"
+  while IFS= read -r line; do
+    if [ -n "$line" ]; then printf '%s\n' "$line"; fi
+  done <<EOF
+$stack_values
+EOF
 }
 
 # Replaces each FROM_<n> with TO_<n> (literal text) in stdin.
@@ -460,8 +467,9 @@ None yet. Add a term when a discussion settles its meaning.
 EOF
 }
 
-# render <example path>: the content of projects/<name>/<path> on stdout; exit 1 when the file
-# belongs to the sample service and is not copied.
+# render <path>: the content of projects/<name>/<path> on stdout; exit 1 when the example file
+# belongs to the sample service and is not copied. local.env targets the SERVICE_PORT value of
+# detect, when the Stack has that key.
 render() {
   case "$1" in
     service.env) render_service_env ;;
@@ -491,7 +499,7 @@ write_file() {
 }
 
 # service.env goes first: it marks the folder as this repository's project, so a run that fails
-# half-way is completed by the next one.
+# half-way is completed by the next one. The example holds no service.env.
 files=(service.env)
 skipped=()
 while IFS= read -r file; do
@@ -502,12 +510,12 @@ done < <(cd "$EXAMPLE" && find . -type f ! -name '.DS_Store' | sed 's|^\./||' | 
 # --- Report and write -------------------------------------------------------------------------
 
 echo "repository: $repo"
+echo "stack: $stack ($stack_source)"
+answer_lines
 echo "project: $name ($name_source)"
 echo
 echo "service.env values:"
-render_service_env | sed -n 's/^\([A-Z_][A-Z_]*=\)/  \1/p'
-echo
-echo "root version (pom.xml): ${root_version:-<not found>}"
+render_service_env | sed -n 's/^\([A-Z_][A-Z_0-9]*=\)/  \1/p'
 echo
 echo "findings:"
 if [ ${#findings[@]} -eq 0 ]; then

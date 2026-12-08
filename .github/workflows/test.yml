@@ -1,15 +1,28 @@
-# Runs the five test scripts of the starter on every push and pull request.
-# The scripts target the macOS bash 3.2 and the BSD tools, so the job runs on macOS
-# with /bin/bash. Every test step runs, also after a failed one, so one run reports
-# every failing script; one failure fails the job.
+# Runs the test scripts of the starter on every push and pull request, in two jobs.
+#
+# - macos: every test script, with /bin/bash (bash 3.2) and the BSD tools.
+# - linux: every test script, with the GNU tools. The job runs in a container that holds the
+#   tools of the harness core (bash, git and the GNU tools; its first step installs python3,
+#   which the standards gate needs) and the toolchain that TOOLCHAIN in the manifest of each
+#   Stack states, and no other tool of a Stack. An operation that needs a tool outside
+#   TOOLCHAIN then fails this job. Keep the image in step with TOOLCHAIN.
+#
+# The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders
+# and the routes. Every test step runs, also after a failed one, so one run reports every
+# failing script; one failure fails the job.
 name: test
 
 on:
   push:
   pull_request:
 
+env:
+  # Maven Central answers a burst of requests with 429. Maven retries 3 times by default; retry
+  # more often, so that a busy runner does not fail a build.
+  MAVEN_OPTS: -Daether.connector.http.retryHandler.count=10
+
 jobs:
-  test:
+  macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -19,10 +32,19 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-          cache-dependency-path: kit/checks/pom.xml
+          cache-dependency-path: |
+            stacks/*/checks/**/pom.xml
+            stacks/*/sample/repo/**/pom.xml
 
-      - name: Install Maven
-        run: command -v mvn || brew install maven
+      # TOOLCHAIN pins maven:3.9, and the runner image holds a newer Maven. This step puts
+      # Maven 3.9 first on PATH. Keep the version in step with TOOLCHAIN.
+      - name: Install Maven 3.9
+        run: |
+          version=3.9.16
+          curl -fsSL --retry 5 "https://archive.apache.org/dist/maven/maven-3/$version/binaries/apache-maven-$version-bin.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/apache-maven-$version/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/apache-maven-$version/bin/mvn" -v
 
       - name: Standards gate
         if: ${{ !cancelled() }}
@@ -32,6 +54,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-check-skills.sh
 
+      - name: Stack folders
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-check-stacks.sh
+
+      - name: Data checks
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          /bin/bash scripts/check-skills.sh || status=1
+          /bin/bash scripts/check-stacks.sh || status=1
+          /bin/bash standards/check-routes.sh || status=1
+          exit "$status"
+
       - name: Gate routes
         if: ${{ !cancelled() }}
         run: /bin/bash standards/test-check-routes.sh
@@ -40,6 +75,123 @@ jobs:
         if: ${{ !cancelled() }}
         run: /bin/bash .agents/skills/new-project/scripts/test-new-project.sh
 
-      - name: Build checks
+      - name: Commit check
         if: ${{ !cancelled() }}
         run: /bin/bash kit/scripts/test-check.sh
+
+      - name: Stack dispatch
+        if: ${{ !cancelled() }}
+        run: /bin/bash kit/scripts/test-dispatch.sh
+
+      - name: Stack conformance
+        if: ${{ !cancelled() }}
+        run: /bin/bash stacks/test-conformance.sh
+
+      - name: Stack tests
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for test in stacks/*/tests/test-*.sh; do
+            echo "== $test"
+            /bin/bash "$test" || status=1
+          done
+          exit "$status"
+
+  linux:
+    runs-on: ubuntu-latest
+    container:
+      # JDK 21 and Maven 3.9 (TOOLCHAIN), with bash, git and the GNU tools.
+      image: maven:3.9-eclipse-temurin-21
+      # An init process reaps each process that loses its parent. Without it, a Service that
+      # run-local.sh --stop killed stays a zombie of the container, and stop sees it as running.
+      options: --init
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # The checkout belongs to the runner user, and the job runs as root. Git refuses such a
+      # work tree unless it is marked safe, and the check of the Stack folders needs git.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The save step runs also after a failed test, so that the next run does not download each
+      # artifact again from Maven Central.
+      - name: Restore the Maven cache
+        uses: actions/cache/restore@v6
+        with:
+          path: /root/.m2/repository
+          key: linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-${{ github.run_id }}
+          restore-keys: |
+            linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-
+            linux-m2-
+
+      # python3 is a tool of the harness core: the standards gate parses its hook payload with it.
+      # The image holds no python3.
+      - name: Install python3
+        run: |
+          command -v python3 || { apt-get update && apt-get install -y --no-install-recommends python3; }
+
+      - name: Standards gate
+        if: ${{ !cancelled() }}
+        run: bash hooks/test-standards-gate.sh
+
+      - name: Skill catalog
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-skills.sh
+
+      - name: Stack folders
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-stacks.sh
+
+      - name: Data checks
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          bash scripts/check-skills.sh || status=1
+          bash scripts/check-stacks.sh || status=1
+          bash standards/check-routes.sh || status=1
+          exit "$status"
+
+      - name: Gate routes
+        if: ${{ !cancelled() }}
+        run: bash standards/test-check-routes.sh
+
+      - name: Stack dispatch
+        if: ${{ !cancelled() }}
+        run: bash kit/scripts/test-dispatch.sh
+
+      - name: Commit check
+        if: ${{ !cancelled() }}
+        run: bash kit/scripts/test-check.sh
+
+      - name: new-project
+        if: ${{ !cancelled() }}
+        run: bash .agents/skills/new-project/scripts/test-new-project.sh
+
+      - name: Stack conformance
+        if: ${{ !cancelled() }}
+        run: bash stacks/test-conformance.sh
+
+      - name: Stack tests
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          for test in stacks/*/tests/test-*.sh; do
+            echo "== $test"
+            bash "$test" || status=1
+          done
+          exit "$status"
+
+      # A failed download leaves a *.lastUpdated file, and Maven does not try again for a day.
+      - name: Clean the Maven cache
+        if: ${{ always() }}
+        run: find /root/.m2/repository -name '*.lastUpdated' -delete 2>/dev/null || true
+
+      - name: Save the Maven cache
+        if: ${{ always() }}
+        uses: actions/cache/save@v6
+        with:
+          path: /root/.m2/repository
+          key: linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-${{ github.run_id }}

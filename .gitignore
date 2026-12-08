@@ -1,3 +1,4 @@
 .DS_Store
 **/acceptance-tests/reports/
-kit/checks/target/
+# The run folder of a project: the state and the log of a service that run-local.sh started.
+projects/*/.run/

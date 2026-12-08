@@ -1,7 +1,11 @@
-# The kit — agent-first scripts for Spring Boot microservices
+# The kit — agent-first scripts for services of more than one Stack
 
-A small set of shell scripts and conventions for working on several Spring Boot microservices
-that share one shape, together with an AI coding agent (Claude Code, Codex, opencode, …).
+A small set of shell scripts and conventions for working on several services, together with an
+AI coding agent (Claude Code, Codex, opencode, …). Each service is of one Stack, the kind of
+service that the harness can build, test and check. The Stacks are the folders in
+[`../stacks/`](../stacks/). The scripts read `STACK` in the `service.env` of the service and
+call the operation of that Stack ([`../stacks/CONTRACT.md`](../stacks/CONTRACT.md)). They name
+no build tool.
 
 The kit is one part of the ai-dev-harness **workspace**, next to `standards/`, `hooks/` and
 `projects/`. It does not live in any service repository. The service repositories stay exactly
@@ -17,15 +21,17 @@ as the team keeps them.
    ([ADR-0002](../docs/adr/0002-one-kit-not-a-copied-template.md)).
 3. **Scripts that do not lie.** Each script exists because a plain command reported success
    when something was wrong:
-   - `run-local.sh` — with `spring-boot-devtools`, Maven prints `BUILD SUCCESS` even when the
-     Spring context fails to start. The script reads the run output and exits `1`. It also
-     stops the full script → Maven → JVM chain, and never kills a process that is not the
-     service.
-   - `mvn-test.sh` — surefire prints `Tests run: 0` for `@Nested`-only classes, and a method
-     filter silently drops nested classes. The script reads the XML reports and fails when no
-     test ran.
-   - `set-version.sh` — sets one version in every `pom.xml` and the Helm `appVersion`, then
-     verifies that no stale reference is left.
+   - `run-local.sh` — a started process is not a started service, and a build tool can print
+     a success even when the application fails to start. The script returns only when the
+     health probe of the service answers, and exits `1` when the service fails or does not
+     answer in time. `--stop` stops the whole process group of the launch, and never a
+     process that the script did not start.
+   - `test.sh` — a test tool can pass when no test ran, for example on a selector with no
+     match, and can print wrong counts. The script ends with one total line (tests, failures,
+     errors, skipped) from the reports of the run, and fails when zero tests ran.
+   - `set-version.sh` — sets one version in each file of the service that holds it (the
+     README of the Stack names the files). The Stack of the service checks that no stale
+     reference is left, and a second read must give the new version.
    - `run-suite.sh` — runs [hurl](https://hurl.dev) acceptance suites with **gates**: a block
      for an endpoint that the target has not shipped yet is skipped by version; a block that
      needs a special arrangement of the target runs only when you declare it.
@@ -40,10 +46,9 @@ kit/
   README.md                  # this file
   WORKFLOW.md                # the agent workflow: two invariants and the workspace-first loop
   regenerating-codebase.md   # how an agent regenerates a project's CODEBASE.md
-  scripts/                   # run-local, mvn-test, set-version, run-suite, check (see scripts/README.md)
-  checks/                    # the Maven module behind check.sh: ArchUnit rules, tool versions
+  scripts/                   # build, test, run-local, set-version, run-suite, check (see scripts/README.md)
   acceptance-tests/          # hurl conventions: running and gating, assertion house style
-  examples/projects/sample-service/   # a complete service project to copy
+  examples/projects/sample-service/   # the example project that new-project copies (no service.env)
 ```
 
 The scripts work on the project folders under `projects/` of the harness:
@@ -68,7 +73,7 @@ the workspace root, then:
 ```bash
 cd projects/orders-service
 ../../kit/scripts/set-version.sh               # print the current version
-../../kit/scripts/run-local.sh --env ~/.ms-kit/local.env
+../../kit/scripts/run-local.sh                # returns when the service answers
 ../../kit/scripts/run-suite.sh --env local --app-version 1.2.0
 ../../kit/scripts/run-local.sh --stop
 ```
@@ -82,19 +87,21 @@ The variables use the prefix `MS_KIT_` (microservice kit).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that `run-local.sh` loads |
-| `MS_KIT_JDK` | `21` | The JDK version the build pins |
+| `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that the start of a Stack can load (`run-local.sh`; the header of `stacks/<stack>/scripts/start.sh`) |
 
 `service.env` keys: [`scripts/README.md`](scripts/README.md#serviceenv).
 
 ## Requirements and limits
 
-- bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `lsof`; Maven; [hurl](https://hurl.dev)
-  8.x for the acceptance suites.
-- JDK selection uses `/usr/libexec/java_home`, so it is macOS-only today.
-- The scripts assume a multi-module Maven reactor with one `*-container` module that starts the
-  application, an optional Helm chart, and strict `MAJOR.MINOR.PATCH` versions. A service that
-  does not fit records the gap in its own `AGENTS.md`; extend a script when real work needs it.
+- bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `ps`, git; the toolchain of the
+  Stack of each service (`TOOLCHAIN` in `../stacks/<stack>/manifest.env`);
+  [hurl](https://hurl.dev) 8.x for the acceptance suites.
+- The scripts run on Linux and macOS, with the GNU tools or the BSD tools. Windows is not
+  supported.
+- Each Stack requires one service shape: the README of the Stack,
+  `../stacks/<stack>/README.md`, states it. A service that does not fit records the gap in its
+  own `AGENTS.md` ("Known limits"); extend a script of the Stack when real work needs it. A
+  service of another kind needs another Stack (`../stacks/CONTRACT.md`, "Adding a Stack").
 
 ## License
 

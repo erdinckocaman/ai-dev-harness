@@ -1,19 +1,22 @@
 ---
 name: new-project
-description: Create the workspace project folder projects/<name>/ of a Spring Boot Maven service from its cloned source repository, wired to the kit.
+description: Create the workspace project folder projects/<name>/ of a service from its cloned source repository, wired to the kit, with the Stack that the repository fits.
 disable-model-invocation: true
 ---
 
 # New service project
 
-This skill creates `projects/<name>/` for one Spring Boot Maven service whose source repository
-is cloned on this machine. The folder starts as a copy of the kit's example project,
+This skill creates `projects/<name>/` for one service whose source repository is cloned on this
+machine. The folder starts as a copy of the kit's example project,
 `kit/examples/projects/sample-service/` (ADR-0002), with `service.env` filled from the
-repository, so the kit scripts work for the service at once.
+repository, so the kit scripts work for the service at once. The Stack of the service is the one
+Stack whose `detect` accepts the repository, or the Stack that the user names with `--stack`
+(`stacks/CONTRACT.md`, "How a Stack is selected").
 
-The invocation is `/new-project <repository path> [--name <name>]`. Paths in this file start at
-the workspace root. Run the commands from there. The bundled script does the discovery, the fit
-check and the files:
+The invocation is `/new-project <repository path> [--name <name>] [--stack <stack>]`. Paths in
+this file start at the workspace root. Run the commands from there. The bundled script selects the
+Stack, takes the `service.env` values and the fit findings from the `detect` of the Stack, and
+writes the files:
 
 ```text
 .agents/skills/new-project/scripts/new-project.sh
@@ -25,7 +28,7 @@ for the whole run:
 - **Leave every change uncommitted.** The user reviews the new files first.
 - **Create only what is absent.** The script never overwrites a file; your own steps keep the
   same rule for every file that existed before the run.
-- **Take input from the repository's README, `pom.xml` files and code.** AI-tool files that a
+- **Take input from the repository's README, build files and code.** AI-tool files that a
   teammate committed there (`AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`) stay unread,
   unedited and unreported.
 
@@ -34,7 +37,7 @@ Every run of the script ends on one exit status. Act on it the same way in every
 | Exit | Meaning | Action |
 |---|---|---|
 | 0 | Done | Continue. |
-| 1 | Stopped before any write | When the message says to choose another project name, go back to step 2. Otherwise give the user the message and end the run. |
+| 1 | Stopped before any write | When the message says to choose another project name, go back to step 2. When it says that more than one Stack accepts, give the user the list, ask which Stack the service has, and go back to step 1 with `--stack <stack>`. Otherwise give the user the message and end the run. |
 | 2 | The call was wrong | Correct the arguments and run again. |
 | 3 | A write failed | Give the user the error. After the cause is fixed, a second run creates what is still absent. |
 
@@ -44,30 +47,31 @@ Without a repository argument, ask the user for the path of the cloned repositor
 Then run:
 
 ```bash
-.agents/skills/new-project/scripts/new-project.sh --dry-run [--name <name>] <repository path>
+.agents/skills/new-project/scripts/new-project.sh --dry-run [--name <name>] [--stack <stack>] <repository path>
 ```
 
-A dry run writes nothing. Its report gives the proposed project name, the discovered
-`service.env` values (empty when not found), the root version, the findings of the fit check,
-and the status of each file.
+Add `--stack` only when the user named the Stack. A dry run writes nothing. Its report gives the
+selected Stack and the answer of each Stack, the proposed project name, the discovered
+`service.env` values (empty when not found), the findings of the fit check, and the status of
+each file.
 
 ## 2. Confirm the name and the scope
 
 - **Name**: propose the name that the report gives. A project whose `service.env` already names
   this repository keeps its name.
 - **Scope**: needed only when the report lists `AGENTS.md` as `absent`. Draft one to three
-  sentences on what the service does, from the repository's `README.md` and the root `pom.xml`
-  (`<name>`, `<description>`, `<modules>`).
+  sentences on what the service does, from the repository's `README.md` and its root build file
+  (the name, the description and the modules that it declares).
 
 Ask for both in one message and wait. When the user changes the name, do the dry run again with
-`--name <name>`, because the file statuses depend on the name.
+`--name <name>`, because the file statuses depend on the name. Keep `--stack` when step 1 used it.
 
 This step is complete when the user has confirmed the name and, if needed, the scope text.
 
 ## 3. Run the script
 
 ```bash
-.agents/skills/new-project/scripts/new-project.sh --name <name> <repository path>
+.agents/skills/new-project/scripts/new-project.sh --name <name> [--stack <stack>] <repository path>
 ```
 
 An `AGENTS.md` that the script creates records the findings in its "Known limits" section. This
@@ -92,6 +96,7 @@ This step is complete when `projects/<name>/CODEBASE.md` exists.
 
 Tell the user, with paths:
 
+- the Stack of the service, and how it was selected;
 - every file that the run created, `CODEBASE.md` included;
 - every file that it skipped because it existed, and every example file it left out as the
   sample service's own (its suites and remote targets: write the service's own when a change
@@ -101,4 +106,5 @@ Tell the user, with paths:
 - that nothing is committed.
 
 The script's own test is `.agents/skills/new-project/scripts/test-new-project.sh`; run it after a
-change to the script or to `kit/examples/projects/sample-service/`.
+change to the script or to `kit/examples/projects/sample-service/`. The `detect` of a Stack is
+tested by the conformance test, `stacks/test-conformance.sh`, and by the tests of the Stack.

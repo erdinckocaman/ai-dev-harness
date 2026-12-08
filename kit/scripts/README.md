@@ -18,140 +18,173 @@ Every script works on one service project, `projects/<name>/` of the harness, an
 ## `service.env`
 
 `lib/service-env.sh` is the one parser of `service.env`: the kit scripts, the `new-project`
-script and the standards gate (`hooks/standards-gate.sh`) all read the file through it. No
-script sources `service.env`. The rules:
+script and the standards gate (`hooks/standards-gate.sh`) all read the file through it. It also
+parses the manifest of a Stack (`../../stacks/CONTRACT.md`). No script sources `service.env` or
+a manifest. The rules:
 
 - One `KEY=value` per line; blank lines and `#` comment lines are skipped. No quotes.
 - Spaces around the key and around the value are dropped.
 - A key that appears twice takes the value of its last line.
 - A value `~`, or one that starts with `~/`, starts at `$HOME`.
-- A relative `SOURCE_REPO` or `FILE_HEADER` is relative to the project folder, the folder that
-  holds `service.env`, not to the working directory. A trailing `/` is dropped.
-- An unknown key, or a line that is not `KEY=value`, stops a kit script. The gate and
-  `new-project` read only the key they need and skip such lines.
+- A relative `SOURCE_REPO` is relative to the project folder, the folder that holds
+  `service.env`, not to the working directory. So is a relative `FILE_HEADER`, a key of a
+  Stack that names a file. A trailing `/` is dropped.
+- An unknown key, a key of another Stack, or a line that is not `KEY=value`, stops a kit script
+  with exit `2`. The gate and `new-project` read only the key they need and skip such lines.
+- **`STACK` is mandatory.** Its value is the name of a folder in `stacks/`. A missing `STACK`,
+  or a value with no Stack folder, stops a kit script with exit `2`; the message lists the Stack
+  folders. A manifest that is broken, or that states another contract version, stops a kit
+  script with exit `3`.
+- **The key set is closed.** The common keys are `STACK`, `SOURCE_REPO` and `DEFAULT_BRANCH`.
+  Each other key is a key of the Stack of the service: the manifest of the Stack lists it in
+  `SERVICE_ENV_KEYS`.
 
-The `new-project` skill writes it from the source repository when it creates the project.
+The `new-project` skill writes it from the source repository when it creates the project. The
+table lists the common keys. The keys of a Stack are in the README of the Stack,
+`../../stacks/<stack>/README.md`, and the sample `service.env` of the Stack,
+`../../stacks/<stack>/sample/service.env`, is the example.
 
 | Key | Value | Read by |
 |---|---|---|
-| `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `run-local.sh`, `mvn-test.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
-| `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | `run-local.sh` messages |
-| `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: port check and `--stop` |
-| `CONTAINER_MODULE` | The `*-container` module directory; `.` for a single-module service | `run-local.sh`: the module it launches |
-| `MAIN_CLASS` | Simple name of the `@SpringBootApplication` class | `run-local.sh --stop`: tells the service's JVM from another port holder |
-| `HELM_CHART` | The directory under `k8s/helm/` | No script. It records the chart whose `appVersion` `set-version.sh` rewrites |
-| `ROOT_ARTIFACT_ID` | `artifactId` of the root `pom.xml` | `set-version.sh`: finds the root version |
-| `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD` |
-| `FILE_HEADER` | Optional. A file with the lines that every Java source must start with; a relative path is relative to the project folder | `check.sh`: the file header check. Without the key, the check is off |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` call the operation of the Stack. The standards gate applies the routes of the Stack, and blocks each edit in `SOURCE_REPO` when `STACK` is missing or names no Stack folder |
+| `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
+| `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD`; the check of a Stack lists the changed files since it |
 
-## `run-local.sh` — start the service locally with an env file
+## `build.sh` — build a service
 
-Loads a `KEY=VALUE` env file (skipping comments and blank lines), pins the JDK
-(`MS_KIT_JDK`, default `21`), and launches the service's container module
-(`CONTAINER_MODULE`) via `mvn spring-boot:run`. The Spring profiles activated are
-`<profile>,local`.
+The neutral entry point of the operation `build` (`../../stacks/CONTRACT.md`). It reads `STACK`
+in `service.env`, checks the manifest of that Stack, and runs the build script of the Stack in
+the source repository. It names no build tool.
 
 ```bash
-scripts/run-local.sh --project orders-service
-scripts/run-local.sh --project orders-service --env ~/.ms-kit/local.env --profile dev
+scripts/build.sh --project orders-service
 ```
-
-Run it in the background: it builds every module first, then holds the terminal while the
-service runs.
 
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--env <path>` | `$MS_KIT_ENV_FILE`, else `~/.ms-kit/local.env` | Path to the env file |
-| `--profile <name>` | `local` | Spring profile to activate; `local` is always appended after it |
 | `--repo <path>` | `SOURCE_REPO` | Source repo path |
-| `--stop` | — | Stop a running instance and exit; no repo and no build needed |
 
-The env file is **exported line by line, never sourced**. A `KEY=VALUE` file is not a shell
-script: zsh stops at the first key that is not a valid identifier (`SOME_KEY-PREFIX=…`), and
-bash cuts a value at an unquoted `;` (a connection string loses its second half). Invalid keys
-are skipped with a warning.
+Exit status: `0` built, `1` the build failed, `2` usage error, `3` could not run (for example a
+missing tool, or a tool that does not meet the pin of `TOOLCHAIN` in the manifest). The exit
+status of the Stack script reaches the caller unchanged. The last line of the output is the
+result line, `build: passed`, `build: failed: <reason>` or `build: could not run: <reason>`.
 
-### Failure guards
+The tests: `scripts/test-dispatch.sh` runs `build.sh` against stub Stacks in a temp folder;
+`../../stacks/test-conformance.sh` runs it against the sample repository of each Stack.
 
-Two failure modes are checked explicitly, because neither surfaces on its own:
+---
 
-- **Port already in use.** Before building, the script fails if the HTTP port is already
-  bound, naming the offending PID. Without this a second instance runs a full reactor build
-  only to die on `Port … was already in use`. The port checked is `$SERVER_PORT` if the env
-  file sets it (Spring relaxed binding maps it onto `server.port`), otherwise `SERVICE_PORT`.
-- **Failed startup reported as success.** `spring-boot-devtools` runs the application on the
-  `restartedMain` thread, so Maven's main thread returns normally and prints `BUILD SUCCESS`
-  **even when the Spring context fails to refresh** — a failed startup would otherwise exit
-  `0`. The script scans the run output for Spring's failure markers and exits `1`, reporting the
-  root cause. Without devtools the guard is harmless.
+## `run-local.sh` — start the service locally, or stop it
 
-### Stopping
+The neutral entry point of the optional operations `start` and `stop`
+(`../../stacks/CONTRACT.md`, "`start` and `stop`"). It reads `STACK` in `service.env` and
+runs the start script of that Stack, or with `--stop` its stop script, in the source repository.
+It names no build tool. A Stack supplies both operations or neither: for a Stack with neither,
+`run-local.sh` exits `2` and says that the Stack has no `start`.
 
 ```bash
+scripts/run-local.sh --project orders-service
+scripts/run-local.sh --project orders-service --timeout 300 -- <arguments of the Stack>
 scripts/run-local.sh --project orders-service --stop
 ```
 
-A launch is a **three-process chain** — the script, the Maven process, and the forked
-application JVM that actually holds the port. `Ctrl-C` in the launching terminal tears the
-whole chain down, but a background or orphaned launch does not: killing only the JVM leaves
-Maven behind, and killing only Maven orphans the JVM. `--stop` locates the process listening
-on the port, walks *up* to its Maven and script ancestors, and terminates all of them,
-`SIGTERM` first and `SIGKILL` only if the port is still bound after 20s.
+`start` builds when the build output is not current, starts the service in the background,
+waits until its health probe answers, prints the path of the log file, and returns. It does not
+hold the terminal: the service runs until `--stop`. The output ends with these lines:
 
-It refuses to kill a process that holds the port but is not the service — its command line
-names neither `MAIN_CLASS` nor the source repository — so an unrelated listener is reported
-rather than killed. Exit status is `0` when the port ends up free (including when nothing was
-running), `1` otherwise.
-
----
-
-## `mvn-test.sh` — run selected test classes with a clear result
-
-Runs the given test classes of one module on the pinned JDK, then reads the surefire XML
-reports that this run wrote and prints one line per top-level class (tests, failures, errors,
-skipped), the failing test names, and a total.
-
-```bash
-scripts/mvn-test.sh --project orders-service orders-domain OrderTest
-scripts/mvn-test.sh --project orders-service orders-domain 'OrderTest#cancel_twice_isIdempotent' MoneyTest
-scripts/mvn-test.sh --project orders-service --am orders-application OrderApplicationServiceTest
+```
+probe: http://127.0.0.1:8080/health 200
+log: /path/to/harness/projects/orders-service/.run/service.log
+start: passed
 ```
 
-`<module>` is a module directory name, a path from the repo root, or `:artifactId`. `--am` also
-builds the modules it depends on, so it does not compile against stale sibling jars. Exit
-status: `0` passed, `1` test or build failure, `2` usage error, `3` the build passed but no test
-ran. The full Maven log path is printed first.
+| Flag | Default | Description |
+|---|---|---|
+| `--project <name>` | the project of the working directory | The service project |
+| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+| `--timeout <seconds>` | `120` | The time limit of the wait for the health probe |
+| `--stop` | — | Stop the service that `run-local.sh` started, then exit |
 
-### Why plain surefire output misleads
+Each other argument goes to the Stack; the header of `stacks/<stack>/scripts/start.sh` states
+them. Put them after `--` when one of them could be a flag of `run-local.sh`.
 
-Verified on surefire 3.5.5 with the JUnit Platform provider:
+- **The health probe** is one HTTP GET on the local port of the service, once a second. With a
+  probe path (in a Stack key of `service.env`), "answers" means status `200` on that path. With
+  no path, it means any HTTP response on `/`. One helper of the kit makes the wait
+  (`lib/service-run.sh`), so each Stack has the same meaning of "started".
+- **Two failure guards.** Before the build, `start` exits `3` when a process holds the port: a
+  second instance never runs a full build only to die on the port. A failed start is found
+  before the time limit: when the service stops, or its log shows a failure (for example a
+  failure that a build tool hides behind its success message), `start` exits `1` at once,
+  with the reason. After a failed start,
+  the time limit, or `Ctrl-C` during the wait, `start` stops the service that it started.
+- **Stopping.** `--stop` stops only the service that `start` started: the whole process group
+  of the launch (for example a build tool and the process that it forked), `SIGTERM` first
+  and `SIGKILL` after 20 seconds. It never stops another process that holds the port: then it exits `3`.
+  `--stop` takes the arguments of the start, so the start command plus `--stop` stops the
+  service.
+- **The state** of a started service (its process group and port) and its log file are in the
+  run folder of the project, `projects/<name>/.run/`, which git ignores. A service that was not
+  started by `run-local.sh`, for example an IDE run, is "another process" for both guards.
 
-- **`Tests run: 0` on `@Nested`-only classes.** Surefire prints a `Tests run: 0 … in <Class>`
-  line for the outer class, and labels the real counts with the nested classes' `@DisplayName`.
-  The XML `<testsuite tests="…">` total is correct; the script reads only that.
-- **A method filter drops nested classes.** A bare `-Dtest=Foo` runs Foo's `@Nested` classes, but
-  only while no filter entry names a method. Once one does, `Foo` and `Foo#m` both miss them. The
-  script pairs each entry with `Foo$*` (or `Foo$*#m`). It does not use `Foo*`, because that also
-  matches other classes, such as `FooBarTest`.
-- **`mvn -q` prints nothing on success,** and an unknown class name passes silently with
-  `-Dsurefire.failIfNoSpecifiedTests=false`. The script exits `3` when the total is 0.
+Exit status of start: `0` the probe answered, `1` the build or the start failed or the probe
+did not answer in time, `2` usage error or a Stack with no `start`, `3` another process holds
+the port, or a tool is missing. Exit status of stop: `0` the port is free (also when the service
+did not run), `1` the service does not stop, `2` usage error, `3` another process holds the
+port. The last line of the output is the result line, `start: passed`, `stop: passed`, or the
+reason.
 
-Skipped tests are reported, not passed: Testcontainers tests skip without Docker.
+The arguments of the start script, the source of its probe path, and how it finds the port
+belong to the Stack: the header of `stacks/<stack>/scripts/start.sh` states them. For example, a
+Stack can take a developer env file (`--env <file>`; the default is `$MS_KIT_ENV_FILE`, else
+`~/.ms-kit/local.env`), and export it line by line, never sourced: a `KEY=VALUE` file is not a
+shell script.
 
 ---
 
-## `set-version.sh` — bump / set the Maven version
+## `test.sh` — run the tests of a service
 
-A multi-module Maven reactor duplicates its version in **every** `pom.xml`: the root
-`<version>` plus each child module's `<parent><version>`, and once more as `appVersion` in the
-Helm chart (`k8s/helm/<chart>/Chart.yaml`). Editing them by hand is error-prone: a CI that reads
-`project.version` to name the built jar breaks on a single stale pom, and a stale `appVersion`
-mislabels the deployed release.
+The neutral entry point of the operation `test` (`../../stacks/CONTRACT.md`). It reads `STACK`
+in `service.env` and runs the test script of that Stack in the source repository. With no
+selector it runs the full test suite; with selectors it runs the selected tests. The form of a
+selector belongs to the Stack: the header of `stacks/<stack>/scripts/test.sh` states it.
 
-`set-version.sh` rewrites all of them consistently in one command. The root version is the
-first `<version>` after the root pom's `<artifactId>` named by `ROOT_ARTIFACT_ID`
-(`lib/pom.sh`; the fit check of `new-project` reads it the same way).
+```bash
+scripts/test.sh --project orders-service                        # the full suite
+scripts/test.sh --project orders-service <selector>...           # the selected tests
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--project <name>` | the project of the working directory | The service project |
+| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+
+The output gives a line for each test class and names each failed test. It ends with the total
+line, in one form for each Stack:
+
+```
+test: passed: tests 12, failures 0, errors 0, skipped 1
+```
+
+Exit status: `0` passed, `1` a test failed, the run failed, or **zero tests ran**, `2` usage
+error, `3` could not run (for example a missing tool, or a tool that does not meet the pin of
+`TOOLCHAIN` in the manifest). A selector with no match is a failure, not a pass. A skipped test
+is in the total line, and is not a pass: a test that needs Docker skips on a machine with no
+Docker. A run
+where each test was skipped is zero tests.
+
+The tests: `scripts/test-dispatch.sh` runs `test.sh` against stub Stacks in a temp folder;
+`../../stacks/test-conformance.sh` runs it against the sample repository of each Stack.
+
+---
+
+## `set-version.sh` — read, set or bump the version
+
+The neutral entry point of the operation `version` (`../../stacks/CONTRACT.md`, "`version`").
+It keeps the three forms, the strict `MAJOR.MINOR.PATCH` rule and the bump arithmetic. The
+version script of the service's Stack (`STACK` in `service.env`) reads the current version,
+and sets an exact version in each file that holds it. It names no build tool.
 
 ```bash
 scripts/set-version.sh --project orders-service                 # print the current version + usage
@@ -161,86 +194,92 @@ scripts/set-version.sh --project orders-service bump minor      # 1.2.5 -> 1.3.0
 scripts/set-version.sh --project orders-service bump major      # 1.2.5 -> 2.0.0
 ```
 
-- **Strict `MAJOR.MINOR.PATCH`.** Both the current version and any explicit target must be
-  plain numeric `X.Y.Z`; qualifiers/SNAPSHOT are rejected, which keeps bump arithmetic
-  unambiguous.
-- **Edits poms and `Chart.yaml` only.** No git, no maven, no commit/tag/build — committing
-  the change is yours to do.
-- **`appVersion` is forced, not substituted.** Every `Chart.yaml`'s `appVersion` is set to
-  the target regardless of what it held before, so a chart that drifted out of sync with the
-  poms is corrected even when the pom version is already the target. The chart's own
-  `version:` field is the *chart revision*, a separate number, and is never touched.
-- **Self-verifying.** After editing it fails loudly if any stale version reference remains,
-  the root pom doesn't report the target, or a chart's `appVersion` isn't the target. A true
-  no-op (everything already at the target) exits cleanly.
-- **Module-list agnostic.** Poms and charts are discovered with `find` (excluding
-  `target/`), so adding or removing a module needs no change here.
+| Flag | Default | Description |
+|---|---|---|
+| `--project <name>` | the project of the working directory | The service project |
+| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+
+- **Strict `MAJOR.MINOR.PATCH`.** The current version and an exact target must be plain
+  numeric `X.Y.Z`. A qualifier such as `-SNAPSHOT` is refused, so the bump arithmetic has one
+  answer. A target that is not strict is a usage error (exit `2`); a current version that is
+  not strict is could not run (exit `3`).
+- **Edits files only.** No git, no build, no commit, no tag: the commit is yours to do.
+- **Each file, and a second read.** The Stack sets the version in each file that holds it and
+  checks its own edit. Then `set-version.sh` reads the version again, and fails when the read
+  does not give the target. The set form calls the Stack also when the target is the current
+  version, so a file that drifted is corrected.
+
+The output of a set names the current version, the target and the changed files, and ends with
+the result line `version: passed`. When each file already holds the target, the Stack says
+so. Exit status: `0` done, `1` the set failed, `2` usage error, `3` could not run.
+
+The files that hold the version belong to the Stack: the README of the Stack and the header of
+`stacks/<stack>/scripts/version.sh` name them, for example each build file of the service and
+the version of its deployment chart.
+
+The tests: `scripts/test-dispatch.sh` tests the forms and the bump arithmetic against a stub
+Stack; `../../stacks/test-conformance.sh` reads, sets and bumps the version of the sample
+repository of each Stack.
 
 ---
 
-## `check.sh` — run the mechanical checks of the standards
+## `check.sh` — check a service against the mechanical rules
 
-Runs the checks of every rule with a tool tag (`../../standards/GUIDELINES.md`, "How to read a
-rule") against the source repository, from the workspace. The service's `pom.xml` does not
-change (`../../docs/adr/0005-build-checks-run-from-the-harness.md`).
+The neutral entry point of the operation `check` (`../../stacks/CONTRACT.md`, "`check`"). It
+runs the commit check of the harness core first, then the check of the service's Stack (`STACK`
+in `service.env`). It runs both, also when the first one finds a violation, and then reports.
+The checks run from the workspace: the service's build files do not change
+(`../../docs/adr/0005-build-checks-run-from-the-harness.md`).
 
 ```bash
+scripts/build.sh --project orders-service
 scripts/check.sh --project orders-service
 ```
 
-Compile the service first (`mvn compile`): the ArchUnit rules read the compiled classes. Every
-finding is one line that starts with the rule ID, so you can look the rule up in the guideline:
+**Run `build.sh` first: `check` never builds.** With no build output, or with stale build
+output, the Stack check could not run, and the output names `build.sh`. Every finding is one
+line that starts with the rule ID, so you can look the rule up in the guideline:
 
 ```
-JAVA-1  src/main/java/com/example/orders/service/OrderService.java:14: Line is longer than 120 characters (found 144).
-STRUCT-2  layer domain may not use layer service (may use: domain): Method <...OrderNames.nameOf(...)> calls method <...OrderService.find(...)> in (OrderNames.java:8)
 CORE-11  fdd107f "Added a property file": not <type>(<scope>): <subject>, type one of feat|fix|...
+CORE-14  src/orders/service.txt:12: conflict marker
 ```
+
+The README of a Stack gives the finding lines of its own check.
+
+The last line is the result line: `check: passed`, `check: failed: violations: <checks>[; could
+not run: <checks>]` or `check: could not run: <checks>`.
 
 | Check | What it reads | Rules | Values in |
 |---|---|---|---|
-| Checkstyle | `src/main/java` and `src/test/java` of every module (`target/` is skipped) | `checkstyle` tag: JAVA-1 to JAVA-13, ERR-3, TEST-8 to TEST-10 (test sources only) | `standards/checks/checkstyle.xml` |
-| ArchUnit | `target/classes` of every module that has `src/main/java` | `archunit` tag: STRUCT-1 to STRUCT-4, JAVA-16, JAVA-21, REST-4, REST-10, ERR-1, ERR-7, ERR-14, TIME-1, TIME-4, TIME-6, DB-21 | `standards/checks/architecture.properties` (layers, allowed uses, annotation placement, the layers that STRUCT-3, ERR-7 and DB-21 name) |
-| Commit check | The commits `origin/<DEFAULT_BRANCH>..HEAD`; the files that differ from the merge base in the working tree, untracked files included | `commit-check` tag: CORE-11 to CORE-14, DB-11, DB-12 | `standards/checks/commit-check.conf` |
-| File header | Every Java source; only when `service.env` sets `FILE_HEADER` | — (opt-in per project) | The `FILE_HEADER` file |
+| Commit check (the harness core) | The commits `origin/<DEFAULT_BRANCH>..HEAD`; the files that differ from the merge base in the working tree, untracked files included | `commit-check` tag: CORE-11 to CORE-14 | `standards/checks/commit-check.conf` |
+| Stack check | What the Stack states: `stacks/<stack>/` | The rules of the Stack that a tool checks | The Stack folder |
 
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
 | `--repo <path>` | `SOURCE_REPO` | Source repo path |
 
-Exit status: `0` no violation, `1` a violation, `2` usage error, `3` a check could not run. The
-script runs every check, then reports. A check that cannot run is reported by name with the
-reason, and never counts as passed: no `java`, java older than 21, no `mvn` when `kit/checks/`
-needs a build, no `target/classes`, a main source newer than its class file (stale classes), no
-`origin/<DEFAULT_BRANCH>` (run `git fetch origin`), or no `@SpringBootApplication` class (the
-base package of the layers is its package).
+Exit status: `0` no violation, `1` a violation, `2` usage error, `3` a check could not run. A
+violation in either check is exit `1`, also when the other check could not run. A check that
+cannot run is reported by name with the reason, and never counts as passed: for example no
+`origin/<DEFAULT_BRANCH>` (run `git fetch origin`), a missing tool, or no build output.
 
-- **The values live in `standards/checks/`.** A limit, a pattern or a layer is in one file;
-  change it there, not in the script. A rule change also changes the guideline text in
-  `standards/guidelines/` (`../../standards/GUIDELINES.md`, "Changing the standards").
-- **The tool versions live in `kit/checks/pom.xml`.** `kit/checks/` is a Maven module of the
-  workspace: the ArchUnit rules (`dev.aidevharness.checks`) and the classpath of both tools.
-  The first run, and the first run after a change in the module, builds it with Maven (the
-  dependencies are downloaded once); the build goes to `kit/checks/target/`, which git ignores.
-- **Why the Checkstyle CLI, and not the Maven plugin.** `mvn checkstyle:check` on the service
-  would run inside the service's build: it merges with a plugin configuration that the service
-  may already have, and it uses the plugin's default Checkstyle version, which is too old for
-  current Java syntax. The CLI on the module's classpath runs a pinned Checkstyle, on exactly
-  the source folders it is given, without the service's build.
-- **The working tree counts.** The conflict-marker and migration checks read the files as they
-  are now, so you can run `check.sh` before you commit. The message checks read the commits.
+- **The commit values live in `standards/checks/commit-check.conf`.** A limit or a pattern is in
+  one file; change it there, not in the script. A rule change also changes the guideline text
+  in `standards/guidelines/` (`../../standards/GUIDELINES.md`, "Changing the standards"). The
+  values of a Stack check live in its Stack folder.
+- **The working tree counts.** The conflict-marker check reads the files as they are now, so you
+  can run `check.sh` before you commit. The message checks read the commits.
 - **Exempt commits.** A merge commit (two parents), a header that starts with `Revert "`, and a
   header that starts with `fixup!`, `squash!` or `WIP` (`FIXUP_HEADER`) are exempt from CORE-11
   to CORE-13. The squash merge removes them.
-- **The file header is opt-in.** The standards have no header rule, because a header
-  text belongs to an organization. Put the header lines in a file (for example
-  `projects/<name>/file-header.txt`) and set `FILE_HEADER=file-header.txt`. The check compares
-  the first lines of each Java source with the file, character for character.
-- **The test.** `scripts/test-check.sh` builds a small Spring-Boot-shaped repository in a temp
-  folder (compiled with `javac` against annotation stubs), seeds one violation per case, and
-  asserts the exit status and the rule ID. It takes about 20 seconds after the first build of
-  `kit/checks/`.
+- **The changed files come from the kit.** `lib/changes.sh` lists the commits and the files that
+  the branch changes. The commit check and the check of each Stack use it, so the git logic is
+  in one place.
+- **The tests.** `scripts/test-check.sh` tests the commit check and `lib/changes.sh` with a stub
+  Stack (git only, no toolchain of a Stack). `scripts/test-dispatch.sh` tests the join of the
+  two checks. The rules of a Stack are tested in `stacks/<stack>/tests/`.
 
 ---
 
@@ -250,7 +289,7 @@ Runs the project's `acceptance-tests/suites/*.hurl` against a running instance, 
 resolved every gate annotation. Without `--suite` it runs every suite of the project.
 
 ```bash
-scripts/run-suite.sh --project orders-service --env local --app-version <pom version>
+scripts/run-suite.sh --project orders-service --env local --app-version <version>
 ```
 
 The flags, the gates and the house style: `../acceptance-tests/README.md`.

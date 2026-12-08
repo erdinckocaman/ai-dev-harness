@@ -41,10 +41,11 @@ The skill has two modes, detected from the files:
    create mode.
 
 3. **Analyze the source repository and write `projects/<name>/CODEBASE.md`.** Follow
-   `kit/regenerating-codebase.md`: its steps say what to inspect, and its section layout, length
-   bound and caching rules apply in both modes. Read the real files; never guess the stack.
-   When the project's `AGENTS.md` names a different regenerate procedure, follow that one
-   instead.
+   `kit/regenerating-codebase.md`, the neutral procedure. It sends you to the codebase map notes
+   of the Stack of the service (`STACK` in `service.env`), which say what to inspect. Its section
+   layout, length bound and caching rules apply in both modes. Read the real files; never guess
+   the language, the framework or the build tool. When the project's `AGENTS.md` names a
+   different regenerate procedure, follow that one instead.
 
    Completion criterion: every section of the layout is filled from files you read, and every
    link in the map points at a file that exists.

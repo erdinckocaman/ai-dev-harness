@@ -48,14 +48,23 @@ directory.
 `hurl` must be installed (`brew install hurl`; the kit is developed against 8.x).
 
 - **Local** (`--env local`, the default): the target is `baseUrl` in the project's
-  `acceptance-tests/environments/local.env`. Check that it answers, with
-  `<baseUrl>/actuator/health` when the service has Spring Boot Actuator.
-  - It answers: run against that instance, and leave it running afterwards. It can be the user's
-    IDE run.
-  - It does not answer: start the service in the background with
-    `kit/scripts/run-local.sh --project <name>` (it builds first), and wait until it answers.
-    After the run, stop it with the same command plus `--stop`. If `run-local.sh` stops because
-    the port is in use, give the user the PID it names and wait.
+  `acceptance-tests/environments/local.env`. Start the service:
+
+  ```bash
+  kit/scripts/run-local.sh --project <name>
+  ```
+
+  It builds when necessary, starts the service in the background, and returns when the health
+  probe of the service answers. You do not wait or poll yourself. Take the first row that
+  matches its exit status and its last line:
+
+  | Exit | Last line | Action |
+  |---|---|---|
+  | 0 | `start: passed` | Run the suites. After the run, stop the service with `kit/scripts/run-local.sh --project <name> --stop`. |
+  | 3 | Says that the service already runs | An earlier `run-local.sh` started it. Run the suites against it, and leave it running. |
+  | 3 | Says that another process holds the port | That process can be the user's own run of the service, for example an IDE run. Tell the user, ask if it is the service, and wait. When it is, run the suites against it, and leave it running. |
+  | 2 | Says that the Stack has no `start` | The service cannot run locally. Tell the user, and run nothing. |
+  | Any other | Any other | The start failed (`1`), the call or `service.env` is wrong (`2`), or a tool is missing (`3`). Give the user the last line, and the `log:` line when there is one. Run nothing. |
 - **A remote target** (`--env dev`, `--env test`): the target is `baseUrl` in
   `acceptance-tests/environments/<env>.env`. When that file does not exist, ask the user for the
   base URL and stop. When the host does not resolve or the connection is refused, tell the user:
@@ -65,11 +74,10 @@ directory.
 
 Pass `--app-version` with the version the target runs:
 
-- **Local**: the root `pom.xml` `<version>` of the source repository.
+- **Local**: the version of the source repository.
   `kit/scripts/set-version.sh --project <name>` prints it as `current version: X.Y.Z` and changes
   nothing.
-- **A remote target**: the root `pom.xml` `<version>` of the deployed commit. If you cannot read
-  it, ask the user.
+- **A remote target**: the version of the deployed commit. If you cannot find it, ask the user.
 
 ```bash
 kit/scripts/run-suite.sh --project <name> --env local --app-version <version>

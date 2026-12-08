@@ -1,25 +1,40 @@
-# gate-routes.txt -- the routes of the standards gate, as data.
+# gate-routes.txt -- the common routes of the standards gate, as data.
 #
-# The gate (hooks/standards-gate.sh) reads this file. It blocks an edit under a
-# registered source repository until the session has read every guideline that
-# a matching row names. The gate holds no route list of its own.
+# The gate (hooks/standards-gate.sh) reads this file and the route file of the
+# Stack of the Service, stacks/<stack>/gate-routes.txt, where <stack> is STACK in
+# the service.env of the Service. It blocks an edit under a registered source
+# repository until the session has read every guideline that a matching row of
+# these files names. The gate holds no route list of its own.
 #
-# Format: one route per line, three fields separated by '|':
+# This file holds the routes of every Service, whatever its Stack: the base set.
+# A route that only a Stack needs goes into the route file of that Stack. Each
+# Stack has a route file, also when it has no row: the gate blocks each edit of a
+# Service whose Stack has none.
+#
+# Format: one route per line, three fields separated by '|'. The route file of
+# each Stack has the same format.
 #
 #   <pattern> | <guideline> | <reason>
 #
 #   pattern    A bash 'case' glob, matched against the ABSOLUTE path of the
 #              edited file. '*' matches any string, '/' included. No whitespace.
-#   guideline  GUIDELINES.md or guidelines/<name>.md, relative to standards/.
+#   guideline  The path of the guideline from the harness root. A guideline of
+#              the common tree is standards/GUIDELINES.md or
+#              standards/guidelines/<name>.md. A guideline of a Stack is
+#              stacks/<stack>/GUIDELINES.md or stacks/<stack>/guidelines/<name>.md.
+#              A row of this file names the common tree only. A row of a Stack
+#              names its own folder or the common tree, never another Stack.
 #   reason     One line. The gate prints it when it blocks. No '|' in it.
 #
 # Blank lines and lines that start with '#' are skipped. Space around a field is
-# trimmed. Every matching row applies: the required set is the union of the
-# guidelines of all matching rows, without duplicates. When two matching rows
-# name the same guideline, the gate quotes the reason of the first one.
+# trimmed. Every matching row of this file and of the route file of the Stack
+# applies: the required set is the union of the guidelines of all matching rows,
+# without duplicates. When two matching rows name the same guideline, the gate
+# quotes the reason of the first one; the rows of this file come first.
 #
 # A '*' row is the base set: every guarded edit requires it, and the gate's
-# fail-closed branch (path unknown) requires only the '*' rows.
+# fail-closed branch (path unknown) requires only the '*' rows of this file and of
+# the route file of the Stack.
 #
 # Add a row only for a path-certain rule: the extension, the source root, the
 # migration folder (docs/adr/0003). A route on the kind of change stays in the
@@ -28,23 +43,5 @@
 # Check: bash standards/check-routes.sh (tested by standards/test-check-routes.sh).
 
 # Base set: every guarded edit.
-*                           | GUIDELINES.md                          | the routing table: every edit in a service repository starts here
-*                           | guidelines/core-principles.md          | every task starts here: the simplest verifiable change, surgical diffs, commit rules
-
-# Any Java file, main or test.
-*.java                      | guidelines/java-coding-conventions.md  | you are editing a .java file: format, naming, comments, Lombok, null handling
-
-# Production code and its build: the layer rules decide where a class goes.
-*/src/main/java/*.java      | guidelines/project-structure.md        | you are editing production Java: the layer packages and what each layer may import
-*/pom.xml                   | guidelines/project-structure.md        | you are editing the build: modules, dependencies, versions
-*/src/main/resources/application* | guidelines/project-structure.md  | you are editing application configuration: profiles, properties, secrets
-
-# Test code: the test source root proves a test, not its kind, so all three apply.
-# A class name suffix proves nothing: a test-named class under src/main is production code.
-*/src/test/*.java           | guidelines/testing-strategy.md         | you are editing a test: which kind of test, naming, structure, test data
-*/src/test/*.java           | guidelines/unit-testing.md             | you are editing a test: what a unit test isolates and what it may not touch
-*/src/test/*.java           | guidelines/integration-testing.md      | you are editing a test: Spring contexts, containers, data setup
-
-# SQL and migrations.
-*.sql                       | guidelines/database-and-flyway.md      | you are editing a .sql file: naming, keys, column types, indexes
-*/db/migration/*            | guidelines/database-and-flyway.md      | you are editing a Flyway migration: versions, file names, what a migration may not do
+*  | standards/GUIDELINES.md                 | the routing table: every edit in a service repository starts here
+*  | standards/guidelines/core-principles.md | every task starts here: the simplest verifiable change, surgical diffs, commit rules

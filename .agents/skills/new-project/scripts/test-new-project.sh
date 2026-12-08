@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # test-new-project.sh — tests for new-project.sh, the script of the new-project skill.
 #
-# Builds a throwaway harness (a git repository that holds a copy of kit/ and of this skill) and
-# throwaway Maven repositories in a temp folder, runs the REAL script of the copy against them,
-# and asserts its exit status, its report, the files it creates and the service.env values.
-# Nothing outside the temp folder is written. Run after any change to the script or to
-# kit/examples/projects/sample-service/:
+# Builds a throwaway harness (a git repository that holds a copy of kit/ and of this skill, and
+# stub Stacks) and throwaway repositories in a temp folder, runs the REAL script of the copy
+# against them, and asserts its exit status, its report, the files it creates and the
+# service.env values. The stub Stacks are written here: the test names no Stack of the starter.
+# The discovery of each real Stack is tested by its own tests (stacks/<stack>/tests/), and its
+# detect by the conformance test (stacks/test-conformance.sh). Nothing outside the temp folder
+# is written. Run after any change to the script or to kit/examples/projects/sample-service/:
 #
 #   bash .agents/skills/new-project/scripts/test-new-project.sh
+#
+# Needs git and the BSD or GNU tools; runs on bash 3.2.
 
 set -uo pipefail
 
@@ -17,12 +21,62 @@ ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd -P)"
 SANDBOX="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
+# The projects and Stack folders of the harness copy, never a test folder of the caller.
+unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR
 REPOS="$HOME/src"
 HARNESS="$SANDBOX/harness"
 PROJECTS="$HARNESS/projects"
-mkdir -p "$REPOS" "$HARNESS/.agents/skills"
+mkdir -p "$REPOS" "$HARNESS/.agents/skills" "$HARNESS/stacks"
 
-git_q() { git -c user.name=test -c user.email=test@example.com "$@" >/dev/null 2>&1; }
+git_q() { git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
+
+# --- Stub Stacks -------------------------------------------------------------------------------
+
+# write_stack <stacks dir> <name> <SERVICE_ENV_KEYS> <body of detect.sh> [<contract version>]
+write_stack() {
+  local dir="$1/$2"
+  mkdir -p "$dir/scripts"
+  printf 'CONTRACT_VERSION=%s\nOPTIONAL_OPERATIONS=\nSERVICE_ENV_KEYS=%s\nTOOLCHAIN=\n' \
+    "${5:-1}" "$3" >"$dir/manifest.env"
+  printf '#!/usr/bin/env bash\n%s\n' "$4" >"$dir/scripts/detect.sh"
+  chmod +x "$dir/scripts/detect.sh"
+}
+
+# The Stack of the general cases, "toy": it accepts a repository with a toy.conf, takes
+# SERVICE_PORT and TOY_MODE from it, and gives each finding= line of it as a finding. Its
+# version reads and sets the file VERSION.
+write_stack "$HARNESS/stacks" toy "SERVICE_PORT TOY_MODE" '
+repo="$1"
+[ -f "$repo/toy.conf" ] || { echo "detect: failed: no toy.conf in the repository"; exit 1; }
+printf "SERVICE_PORT=%s\n" "$(sed -n "s/^port=//p" "$repo/toy.conf")"
+printf "TOY_MODE=%s\n" "$(sed -n "s/^mode=//p" "$repo/toy.conf")"
+sed -n "s|^finding=|finding: |p" "$repo/toy.conf"'
+cat >"$HARNESS/stacks/toy/scripts/version.sh" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  read) cat "$MS_KIT_REPO/VERSION" 2>/dev/null || { echo "version: could not run: no VERSION"; exit 3; } ;;
+  set) printf '%s\n' "$2" >"$MS_KIT_REPO/VERSION"; echo "version: passed" ;;
+esac
+EOF
+chmod +x "$HARNESS/stacks/toy/scripts/version.sh"
+
+# The Stacks of the selection cases: alpha and beta each accept a repository with its marker
+# file.
+marker_detect() {
+  printf '[ -f "$1/%s.marker" ] || { echo "detect: failed: no %s.marker"; exit 1; }\necho %s_KEY=%s-value' \
+    "$1" "$1" "$2" "$1"
+}
+SELECT="$SANDBOX/stacks-select"
+write_stack "$SELECT" alpha ALPHA_KEY "$(marker_detect alpha ALPHA)"
+write_stack "$SELECT" beta BETA_KEY "$(marker_detect beta BETA)"
+
+# Broken Stacks beside alpha: each one cannot answer.
+BROKEN="$SANDBOX/stacks-broken"
+write_stack "$BROKEN" alpha ALPHA_KEY "$(marker_detect alpha ALPHA)"
+write_stack "$BROKEN" lame "LAME_KEY OTHER_KEY" 'echo LAME_KEY=x'
+write_stack "$BROKEN" extra EXTRA_KEY 'printf "EXTRA_KEY=x\nSTACK=extra\n"'
+write_stack "$BROKEN" crash CRASH_KEY 'echo "detect: could not run: no tool"; exit 3'
+write_stack "$BROKEN" old OLD_KEY 'echo OLD_KEY=x' 99
 
 cp -R "$ROOT/kit" "$HARNESS/kit"
 cp -R "$ROOT/.agents/skills/new-project" "$HARNESS/.agents/skills/new-project"
@@ -31,6 +85,7 @@ git_q -C "$HARNESS" add -A
 git_q -C "$HARNESS" commit -q -m "harness"
 HARNESS_HEAD="$(git -C "$HARNESS" rev-parse HEAD)"
 NEW_PROJECT="$HARNESS/.agents/skills/new-project/scripts/new-project.sh"
+EXAMPLE="$HARNESS/kit/examples/projects/sample-service"
 
 pass=0
 fail=0
@@ -42,9 +97,11 @@ report() {
   fi
 }
 
-# Runs the script from the harness root; output in $out, exit status in $rc.
+# Runs the script from the harness root, with the Stack folder $STACKS (the stacks/ of the copy
+# by default); output in $out, exit status in $rc.
+STACKS="$HARNESS/stacks"
 new_project() {
-  out="$(cd "$HARNESS" && bash "$NEW_PROJECT" "$@" 2>&1)"
+  out="$(cd "$HARNESS" && MS_KIT_STACKS_DIR="$STACKS" bash "$NEW_PROJECT" "$@" 2>&1)"
   rc=$?
 }
 
@@ -74,45 +131,6 @@ expect_no_path() {
   if [ -e "$1" ]; then report fail "$2" "$1 exists"; else report ok "$2"; fi
 }
 
-# write_pom <file> <artifactId> <version> [<modules...>]
-# A pom whose <parent> (Spring Boot) has its own artifactId and version, so the script must
-# skip it to find the project's own.
-write_pom() {
-  local file="$1" artifact="$2" version="$3" modules=""
-  shift 3
-  if [ $# -gt 0 ]; then
-    modules="    <packaging>pom</packaging>
-    <modules>"
-    for m in "$@"; do modules="$modules
-        <module>$m</module>"; done
-    modules="$modules
-    </modules>"
-  fi
-  mkdir -p "$(dirname "$file")"
-  cat >"$file" <<POM
-<?xml version="1.0" encoding="UTF-8"?>
-<project>
-    <modelVersion>4.0.0</modelVersion>
-    <parent>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-starter-parent</artifactId>
-        <version>3.5.6</version>
-    </parent>
-    <groupId>com.example</groupId>
-    <artifactId>$artifact</artifactId>
-    <version>$version</version>
-$modules
-</project>
-POM
-}
-
-# write_main <module dir> <class>
-write_main() {
-  mkdir -p "$1/src/main/java/com/example"
-  printf 'package com.example;\n\n@SpringBootApplication\npublic class %s {\n}\n' "$2" \
-    >"$1/src/main/java/com/example/$2.java"
-}
-
 # git_repo <dir> [<default branch>]: commit the tree; origin/HEAD names the branch.
 git_repo() {
   git_q -C "$1" init -q
@@ -124,43 +142,51 @@ git_repo() {
   fi
 }
 
-# --- A single-module service ------------------------------------------------------------------
+# toy_repo <dir> <toy.conf lines> [<default branch>]: a repository of the Stack toy.
+toy_repo() {
+  mkdir -p "$1"
+  printf '%s\n' "$2" >"$1/toy.conf"
+  printf '1.4.2\n' >"$1/VERSION"
+  git_repo "$1" "${3:-}"
+}
+
+snapshot() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort); }
+
+expect_no_path "$EXAMPLE/service.env" "the neutral example project holds no service.env"
+
+# --- A first run ------------------------------------------------------------------------------
 
 BILLING="$REPOS/billing"
-write_pom "$BILLING/pom.xml" billing-service 1.4.2
-write_main "$BILLING" BillingApplication
-mkdir -p "$BILLING/src/main/resources"
-printf 'spring.application.name=billing\nserver.port = 8085\n' \
-  >"$BILLING/src/main/resources/application.properties"
-git_repo "$BILLING" main
+toy_repo "$BILLING" "port=8085
+mode=fast
+finding=The toy finding of billing." main
 
 new_project "$BILLING"
-expect_rc 0 "a run on a single-module service succeeds"
+expect_rc 0 "a run on a repository of the one Stack succeeds"
+expect_out "stack: toy (the one Stack that accepts)" "the report names the Stack and why"
+expect_out "  toy: accepts" "the report gives the answer of each Stack"
 P="$PROJECTS/billing"
 for f in AGENTS.md CLAUDE.md service.env GLOSSARY.md docs/adr/.gitkeep .scratch/.gitkeep \
   acceptance-tests/README.md acceptance-tests/environments/common.env \
   acceptance-tests/environments/local.env; do
-  expect_file "$P/$f" "single module: the run creates $f"
-  expect_out "created  $f" "single module: the report lists $f as created"
+  expect_file "$P/$f" "the run creates $f"
+  expect_out "created  $f" "the report lists $f as created"
 done
 out="$(cat "$P/service.env")"
-expect_out "SOURCE_REPO=~/src/billing
-SERVICE_NAME=billing-service
+expect_out "STACK=toy
+SOURCE_REPO=~/src/billing
+DEFAULT_BRANCH=main
 SERVICE_PORT=8085
-CONTAINER_MODULE=.
-MAIN_CLASS=BillingApplication
-HELM_CHART=
-ROOT_ARTIFACT_ID=billing-service
-DEFAULT_BRANCH=main" "single module: service.env holds the values of the repository"
-
+TOY_MODE=fast" "service.env holds STACK, the common values and the value lines of detect"
+expect_no_out "finding" "service.env holds no finding line"
 
 out="$(cat "$P/AGENTS.md")"
 expect_out "# billing — AGENTS.md" "AGENTS.md is titled with the project name"
 expect_out "Source repository: \`~/src/billing\` (mainline \`main\`)" \
   "AGENTS.md names the source repository and its mainline"
-expect_out "single-module service: \`CONTAINER_MODULE\` is \`.\`" \
-  "Known limits records that the service is not a multi-module reactor"
-if cmp -s "$P/CLAUDE.md" "$HARNESS/kit/examples/projects/sample-service/CLAUDE.md"; then
+expect_out "- The toy finding of billing." "Known limits records the findings of detect"
+expect_no_out "None yet. Record here" "Known limits replaces the example's text when there are findings"
+if cmp -s "$P/CLAUDE.md" "$EXAMPLE/CLAUDE.md"; then
   report ok "CLAUDE.md is the example's pointer file"
 else
   report fail "CLAUDE.md is the example's pointer file" "$(cat "$P/CLAUDE.md")"
@@ -170,7 +196,7 @@ expect_out "# billing" "GLOSSARY.md is titled with the project name"
 expect_out "## Language" "GLOSSARY.md has the Language section of the glossary format"
 expect_no_out "**Item**" "the sample service's glossary terms are left out"
 out="$(cat "$P/acceptance-tests/environments/local.env")"
-expect_out "baseUrl=http://localhost:8085" "local.env targets the discovered port"
+expect_out "baseUrl=http://localhost:8085" "local.env targets the SERVICE_PORT of detect"
 out="$(cat "$P/acceptance-tests/environments/common.env" "$P/acceptance-tests/README.md")"
 expect_no_out "skipItem" "the sample service's gates are left out"
 expect_no_out "## Fields asserted" "the sample service's asserted fields are left out"
@@ -195,86 +221,49 @@ fi
 out="$(cd "$HARNESS" && bash kit/scripts/set-version.sh --project billing 2>&1)"
 expect_out "current version: 1.4.2" "the kit scripts read the new service.env"
 
-# --- A multi-module service -------------------------------------------------------------------
-# Two modules hold a @SpringBootApplication class; the *-container one is the service. A redis
-# port comes before the server block, and a later profile document has its own server.port.
+# --- A repository outside HOME, a dry run and --name ------------------------------------------
 
 ORDERS="$SANDBOX/elsewhere/shop-orders"
-write_pom "$ORDERS/pom.xml" shop-orders 2.0.0-SNAPSHOT shop-domain shop-container shop-tools
-write_pom "$ORDERS/shop-domain/pom.xml" shop-domain 2.0.0-SNAPSHOT
-write_main "$ORDERS/shop-container" ShopApplication
-write_main "$ORDERS/shop-tools" ToolsApplication
-mkdir -p "$ORDERS/shop-container/src/main/resources" "$ORDERS/k8s/helm/shop"
-printf -- '---\nspring:\n  data:\n    redis:\n      port: 6379\nserver:\n  port: ${PORT:9010}\n---\nspring.config.activate.on-profile: dev\nserver:\n  port: 1\n' \
-  >"$ORDERS/shop-container/src/main/resources/application.yml"
-printf 'apiVersion: v2\nname: shop\nversion: 0.1.0\nappVersion: "1.9.0"\n' >"$ORDERS/k8s/helm/shop/Chart.yaml"
-git_repo "$ORDERS" develop
+toy_repo "$ORDERS" "port=9010
+mode=slow" develop
 
 new_project --dry-run "$ORDERS"
-expect_rc 0 "a dry run on a multi-module service succeeds"
+expect_rc 0 "a dry run succeeds"
 expect_out "project: shop-orders" "the dry run proposes the repository folder name"
 expect_out "absent   AGENTS.md" "the dry run lists the files it would create"
+expect_out "  SERVICE_PORT=9010" "the dry run reports the service.env values"
 expect_no_path "$PROJECTS/shop-orders" "a dry run writes nothing"
 
 new_project --name shop "$ORDERS"
-expect_rc 0 "a run on a multi-module service succeeds"
+expect_rc 0 "a run with --name succeeds"
 out="$(cat "$PROJECTS/shop/service.env")"
 expect_out "SOURCE_REPO=$ORDERS
-SERVICE_NAME=shop
-SERVICE_PORT=9010
-CONTAINER_MODULE=shop-container
-MAIN_CLASS=ShopApplication
-HELM_CHART=shop
-ROOT_ARTIFACT_ID=shop-orders
-DEFAULT_BRANCH=develop" "multi module: service.env holds the values of the repository"
+DEFAULT_BRANCH=develop" "a repository outside HOME has an absolute SOURCE_REPO"
 out="$(cat "$PROJECTS/shop/AGENTS.md")"
 expect_out "# shop — AGENTS.md" "--name names the project folder and its title"
-expect_out "\`2.0.0-SNAPSHOT\` is not strict" "Known limits records a version that set-version.sh rejects"
-expect_out "\`appVersion\` \`1.9.0\` differs" "Known limits records an appVersion that differs from the root version"
-expect_out "the default of \`server.port: \${PORT:9010}\`" "Known limits records a port taken from a placeholder default"
-expect_no_out "None yet." "Known limits replaces the example's text when the fit check finds something"
 
-# --- A repository that fits the kit ----------------------------------------------------------
+# --- A repository that fits, and one with no origin/HEAD --------------------------------------
 
 FIT="$REPOS/fit"
-write_pom "$FIT/pom.xml" fit 3.1.0 fit-container
-write_main "$FIT/fit-container" FitApplication
-git_repo "$FIT" main
+toy_repo "$FIT" "port=8080
+mode=fast" main
 new_project "$FIT"
-expect_rc 0 "a run on a repository that fits the kit succeeds"
+expect_rc 0 "a run on a repository that fits succeeds"
 expect_out "findings:
-  none" "a repository that fits the kit has no findings"
+  none" "a repository that fits has no findings"
 out="$(cat "$PROJECTS/fit/AGENTS.md")"
-expect_out "None yet." "a repository that fits the kit keeps the example's Known limits text"
-out="$(cat "$PROJECTS/fit/service.env")"
-expect_out "SERVICE_PORT=8080" "without server.port, SERVICE_PORT is the Spring Boot default"
+expect_out "None yet." "a repository that fits keeps the example's Known limits text"
 
-# --- The root version, as set-version.sh reads it --------------------------------------------
-# set-version.sh takes the first <version> after the root <artifactId>; a <version> written
-# above it is not found, and the fit check says so.
-
-EARLY="$REPOS/early-version"
-mkdir -p "$EARLY"
-cat >"$EARLY/pom.xml" <<'POM'
-<project>
-    <modelVersion>4.0.0</modelVersion>
-    <groupId>com.example</groupId>
-    <version>5.0.0</version>
-    <artifactId>early-version</artifactId>
-    <packaging>pom</packaging>
-    <modules>
-        <module>early-container</module>
-    </modules>
-</project>
-POM
-write_main "$EARLY/early-container" EarlyApplication
-git_repo "$EARLY" main
-new_project "$EARLY"
-expect_rc 0 "a run on a repository whose root version precedes its artifactId succeeds"
-expect_out "has no \`<version>\` after its own \`<artifactId>\`: \`set-version.sh\` cannot read the current version" \
-  "the fit check reads the root version as set-version.sh does"
-out="$(cd "$HARNESS" && bash kit/scripts/set-version.sh --project early-version 2>&1)"
-expect_out "could not determine current version" "set-version.sh cannot read that root version either"
+NOHEAD="$REPOS/no-head"
+toy_repo "$NOHEAD" "port=8080"
+new_project --dry-run "$NOHEAD"
+expect_rc 0 "a run on a repository with no origin/HEAD succeeds"
+expect_out "  DEFAULT_BRANCH=
+" "DEFAULT_BRANCH is empty with no origin/HEAD"
+expect_out "\`DEFAULT_BRANCH\` is empty: the repository has no \`origin/HEAD\`" \
+  "new-project gives its own finding for DEFAULT_BRANCH"
+expect_out "  TOY_MODE=
+" "a value that detect does not find is empty"
 
 # service.env is read by kit/scripts/lib/service-env.sh: an owner edit with spaces after an
 # older SOURCE_REPO line still names this repository, because the last line wins.
@@ -286,19 +275,18 @@ mv "$PROJECTS/fit" "$PROJECTS/fitting"
 mv "$PROJECTS/fitting/service.env.new" "$PROJECTS/fitting/service.env"
 new_project --dry-run "$FIT"
 expect_rc 0 "a run on a repository whose service.env was edited by hand succeeds"
-expect_out "project: fitting (its service.env names this repository)" \
+expect_out "project: fitting (its service.env names this repository and this Stack)" \
   "the last, spaced SOURCE_REPO line names the repository"
 
-# --- A second run ---------------------------------------------------------------------------
+# --- A second run -----------------------------------------------------------------------------
 
 printf '\nAn owner edit.\n' >>"$P/AGENTS.md"
 printf '\n**Invoice**:\nA request for payment.\n' >>"$P/GLOSSARY.md"
 printf 'an owner note\n' >"$P/.scratch/.gitkeep"
 rm "$P/acceptance-tests/environments/local.env"
-snapshot() { (cd "$1" && find . -type f -exec shasum {} + | LC_ALL=C sort); }
 new_project "$BILLING"
 expect_rc 0 "a second run succeeds"
-expect_out "project: billing (its service.env names this repository)" \
+expect_out "project: billing (its service.env names this repository and this Stack)" \
   "a second run finds the project whose service.env names the repository"
 expect_out "exists   AGENTS.md" "a second run lists an existing file as existing"
 expect_out "created  acceptance-tests/environments/local.env" "a second run creates a file that is absent"
@@ -315,7 +303,7 @@ else
 fi
 expect_out "exists   GLOSSARY.md" "a second run lists GLOSSARY.md as existing"
 
-# --- Refusals -------------------------------------------------------------------------------
+# --- Refusals ---------------------------------------------------------------------------------
 
 before="$(snapshot "$PROJECTS")"
 new_project --name billing "$ORDERS"
@@ -333,34 +321,131 @@ else
   report fail "a stopped run writes nothing" "the projects folder changed"
 fi
 
-mkdir -p "$REPOS/no-maven"
-printf 'hello\n' >"$REPOS/no-maven/README.md"
-git_repo "$REPOS/no-maven"
-new_project "$REPOS/no-maven"
-expect_rc 1 "a repository without a root pom.xml stops the script"
-expect_out "pom.xml" "the stop message names the missing pom.xml"
-
 mkdir -p "$SANDBOX/not-git"
-write_pom "$SANDBOX/not-git/pom.xml" not-git 1.0.0
+printf 'port=1\n' >"$SANDBOX/not-git/toy.conf"
 new_project "$SANDBOX/not-git"
 expect_rc 1 "a folder that is not a git repository stops the script"
-expect_no_path "$PROJECTS/no-maven" "a stopped run creates no project folder"
 
 new_project
 expect_rc 2 "a run without a repository is a usage error"
 new_project --bogus "$BILLING"
 expect_rc 2 "an unknown option is a usage error"
+new_project "$BILLING" --stack
+expect_rc 2 "--stack without a name is a usage error"
 
-# --- A relative SOURCE_REPO -----------------------------------------------------------------
+# --- A relative SOURCE_REPO -------------------------------------------------------------------
 # A relative SOURCE_REPO is relative to the project folder, for new-project and the kit scripts.
 
 mkdir -p "$PROJECTS/relative"
-printf 'SOURCE_REPO=../../../home/src/billing\nROOT_ARTIFACT_ID=billing-service\n' \
-  >"$PROJECTS/relative/service.env"
+printf 'STACK=toy\nSOURCE_REPO=../../../home/src/billing\n' >"$PROJECTS/relative/service.env"
 new_project --dry-run --name relative "$BILLING"
 expect_rc 0 "a run into a project whose relative SOURCE_REPO names the repository succeeds"
 out="$(cd "$HARNESS" && bash kit/scripts/set-version.sh --project relative 2>&1)"
 expect_out "current version: 1.4.2" "the kit scripts resolve a relative SOURCE_REPO against the project folder"
+
+# --- The selection of the Stack ---------------------------------------------------------------
+# The Stacks alpha and beta (stacks-select): each accepts a repository with its marker file.
+
+STACKS="$SELECT"
+ONLY_ALPHA="$REPOS/only-alpha"
+NEITHER="$REPOS/neither"
+BOTH="$REPOS/both"
+mkdir -p "$ONLY_ALPHA" "$NEITHER" "$BOTH"
+touch "$ONLY_ALPHA/alpha.marker" "$BOTH/alpha.marker" "$BOTH/beta.marker"
+printf 'hello\n' >"$NEITHER/README.md"
+git_repo "$ONLY_ALPHA" main
+git_repo "$NEITHER" main
+git_repo "$BOTH" main
+
+new_project "$ONLY_ALPHA"
+expect_rc 0 "one Stack accepts: the run succeeds"
+expect_out "stack: alpha (the one Stack that accepts)" "one Stack accepts: new-project uses it"
+expect_out "  beta: refuses: no beta.marker" "one Stack accepts: the report gives the reason of the other"
+out="$(cat "$PROJECTS/only-alpha/service.env")"
+expect_out "STACK=alpha" "one Stack accepts: service.env names it"
+expect_out "ALPHA_KEY=alpha-value" "one Stack accepts: service.env holds its value lines"
+expect_no_out "BETA_KEY" "one Stack accepts: service.env holds no key of the other Stack"
+
+before="$(snapshot "$PROJECTS")"
+new_project "$NEITHER"
+expect_rc 1 "no Stack accepts: the run stops"
+expect_out "no Stack accepts" "no Stack accepts: the message says so"
+expect_out "  alpha: refuses: no alpha.marker" "no Stack accepts: the message gives the reason of alpha"
+expect_out "  beta: refuses: no beta.marker" "no Stack accepts: the message gives the reason of beta"
+expect_out "Nothing was written." "no Stack accepts: the message says that nothing was written"
+new_project "$BOTH"
+expect_rc 1 "two Stacks accept: the run stops"
+expect_out "more than one Stack accepts" "two Stacks accept: the message says so"
+expect_out "alpha, beta" "two Stacks accept: the message lists them"
+expect_out "--stack <stack>" "two Stacks accept: the message asks for --stack"
+if [ "$(snapshot "$PROJECTS")" = "$before" ]; then
+  report ok "no Stack and two Stacks: the run writes nothing"
+else
+  report fail "no Stack and two Stacks: the run writes nothing" "the projects folder changed"
+fi
+
+new_project --stack beta "$BOTH"
+expect_rc 0 "--stack selects one of two Stacks that accept"
+expect_out "stack: beta (given with --stack)" "--stack: the report names the given Stack"
+expect_no_out "alpha" "--stack: only the given Stack is asked"
+out="$(cat "$PROJECTS/both/service.env")"
+expect_out "STACK=beta" "--stack: service.env names the given Stack"
+expect_out "BETA_KEY=beta-value" "--stack: service.env holds the value lines of the given Stack"
+
+# One repository, two services of two Stacks.
+new_project --stack alpha "$BOTH"
+expect_rc 1 "--stack: the project of the other Stack of the repository is not completed"
+expect_out "with the Stack beta, not alpha" "--stack: the message names the Stack of the existing project"
+expect_out "--name" "--stack: the message asks for another project name"
+new_project --stack alpha --name both-alpha "$BOTH"
+expect_rc 0 "--stack and --name register the repository as a second service"
+out="$(cat "$PROJECTS/both-alpha/service.env")"
+expect_out "STACK=alpha
+SOURCE_REPO=~/src/both" "the second service names the same repository with the other Stack"
+new_project --dry-run --stack alpha "$BOTH"
+expect_out "project: both-alpha (its service.env names this repository and this Stack)" \
+  "a second run with --stack finds the service of that Stack"
+new_project --dry-run --stack beta "$BOTH"
+expect_out "project: both (its service.env names this repository and this Stack)" \
+  "a second run with the other Stack finds the other service"
+
+new_project --stack beta "$ONLY_ALPHA"
+expect_rc 1 "--stack with a Stack that refuses stops"
+expect_out "does not accept" "--stack with a Stack that refuses: the message says so"
+expect_out "  beta: refuses: no beta.marker" "--stack with a Stack that refuses: the message gives its reason"
+new_project --stack gamma "$ONLY_ALPHA"
+expect_rc 2 "--stack with no Stack folder is a usage error"
+expect_out "alpha, beta" "--stack with no Stack folder: the message lists the Stack folders"
+new_project --stack ../stacks-select/alpha "$ONLY_ALPHA"
+expect_rc 2 "--stack with a path is a usage error"
+
+STACKS="$SANDBOX/no-stacks"
+mkdir -p "$STACKS"
+new_project "$ONLY_ALPHA"
+expect_rc 1 "no Stack folder: the run stops"
+expect_out "no Stack folder" "no Stack folder: the message says so"
+
+# A Stack that cannot answer: its answer is not a refusal, so the selection is not certain.
+STACKS="$BROKEN"
+before="$(snapshot "$PROJECTS")"
+new_project "$ONLY_ALPHA"
+expect_rc 1 "a Stack that cannot answer stops the selection, also when one Stack accepts"
+expect_out "cannot answer" "a Stack that cannot answer: the message says so"
+expect_out "  lame: cannot answer: its detect exited 0 with no value line for OTHER_KEY" \
+  "a detect with no value line for a Stack key cannot answer"
+expect_out "  extra: cannot answer: its detect exited 0 with a line that is not a value line" \
+  "a detect with a line of another key cannot answer"
+expect_out "  crash: cannot answer: its detect exited 3: detect: could not run: no tool" \
+  "a detect that could not run cannot answer"
+expect_out "  old: cannot answer: " "a Stack of another contract version cannot answer"
+expect_out "contract version 1" "a Stack of another contract version: the message names the version"
+if [ "$(snapshot "$PROJECTS")" = "$before" ]; then
+  report ok "a Stack that cannot answer: the run writes nothing"
+else
+  report fail "a Stack that cannot answer: the run writes nothing" "the projects folder changed"
+fi
+new_project --dry-run --stack alpha "$ONLY_ALPHA"
+expect_rc 0 "--stack asks only the given Stack: a broken Stack beside it does not stop the run"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
