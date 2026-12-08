@@ -79,6 +79,28 @@ is not current. `build` makes no distribution file: no wheel and no source archi
 - **The first build needs the network,** or a cache of uv that holds the packages: uv gets the
   packages of `uv.lock`, the build backend of the project, and the check tool.
 
+## The operation `test`
+
+`test` runs pytest in the environment of the service: `.venv/bin/pytest`, at the root of the
+repository, with an XML report. **`test` does not build.** With no build output, or with stale
+build output, it exits `3` and names `build.sh`. It never runs `uv sync` or `uv run`, and
+it never changes the environment. A changed source file needs no new build.
+
+- **A selector is a pytest node ID:** a path in the repository, relative to its root, with an
+  optional test name after `::`: `tests/test_text.py`, `tests/test_text.py::test_slug`,
+  `tests/test_text.py::TestSlug::test_empty`. Give one selector for each argument. With no
+  selector, pytest runs the full suite that the configuration of the service states.
+- **A selector that starts with `-` or `@` is a usage error,** exit `2`. pytest reads an
+  option also after `--`, and reads a file of arguments for `@<file>`. Thus no option of the
+  caller reaches pytest. `PYTEST_ADDOPTS` of the caller has no effect.
+- **The configuration of pytest in the repository stays in effect** (`pytest.ini`,
+  `[tool.pytest]` of `pyproject.toml`, `conftest.py`): it belongs to the service. Only
+  `check` ignores the configuration of the repository.
+- **The totals come from the XML report.** The total line counts the skipped tests in `tests`
+  and in `skipped`. A failed test, a collection error (for example an import error), and zero
+  tests (a selector with no match, a run where each test is skipped) are a failure, exit `1`.
+  An internal error of pytest is "could not run", exit `3`.
+
 ## The operation `version`
 
 A service of this Stack holds its version in two files: `version` in the table `[project]` of
