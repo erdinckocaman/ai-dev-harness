@@ -604,8 +604,10 @@ second Stack of the starter followed them; its README is an example of a small S
      documents, `detect` and `run-local.sh` pass first.
 7. **Add the tests of the Stack** in `tests/`, for what the conformance test cannot know (see
    "Tests"). Test the routes of the Stack through the standards gate, in a throwaway harness
-   that holds the routes and the guidelines of each Stack folder: then the test also proves that
-   no edit requires a guideline of another Stack.
+   that holds the routes and the guidelines of the Stack. In the throwaway harness, also write a
+   stub Stack with routes that match each path, and a service of the stub Stack: then the test
+   also proves that no edit requires a guideline of another Stack. The test passes also when
+   the Stack is the only Stack folder of the harness, and it names no other Stack.
 8. **Give the CI the toolchain.** Each job of `.github/workflows/test.yml` must hold the tools of
    `TOOLCHAIN` of each Stack: the Linux job through the image of its container or through setup
    steps, and the macOS job through setup steps. Keep the versions in step with `TOOLCHAIN`. The
@@ -685,7 +687,9 @@ asserts its exit status and its output.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
   the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`, in a throwaway
-  harness with the routes and the guidelines of each Stack folder, and names no other Stack. A
+  harness with the routes and the guidelines of the Stack and a stub Stack that the test writes,
+  and names no other Stack. Each test of a Stack passes also when the Stack is the only Stack
+  folder of the harness. A
   test that starts a service holds a port of the machine: two runs of it at the same time on one
   machine fail, so run such a test once at a time.
 - **The Stack folder check,** `scripts/check-stacks.sh`, fails when a file that git tracks
