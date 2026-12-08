@@ -1,8 +1,7 @@
 # Coding standards — routing table
 
-Status: not approved. The split of the rules into the common tree and the Stack folders
-(2026-12-08) waits for the approval of the starter owner; the approval of 2026-10-10 covered the
-rules before the split. In a copy, the copy's owner reviews the rules and sets this line
+Status: approved by the starter owner on 2026-12-08, with the split of the rules into the common
+tree and the Stack folders. In a copy, the copy's owner reviews the rules and sets this line
 (`docs/customizing.md`, "Approve your standards"). This line is the status of the rules of the
 common tree and of each Stack.
 
