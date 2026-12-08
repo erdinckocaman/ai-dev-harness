@@ -7,6 +7,25 @@
 # common tree. A kind of change that has a guideline in both layers gets a row for
 # each.
 #
-# Check: bash standards/check-routes.sh.
-#
-# No row yet: the rules of this Stack and their routes come with its guidelines.
+# Check: bash standards/check-routes.sh. Test: tests/test-gate-routes.sh.
+
+# Base set of this Stack: every guarded edit.
+*                 | stacks/python-uv/GUIDELINES.md                              | the routing table of this Stack: read it after the common table
+
+# Any Python file, package or test.
+*.py              | stacks/python-uv/guidelines/python-coding-conventions.md    | you are editing a .py file: line length, imports, exceptions, type hints
+
+# The project file and the lock file: the dependencies enter through them.
+*/pyproject.toml  | stacks/python-uv/guidelines/python-coding-conventions.md    | you are editing the project file: dependencies go through uv and the lock file
+*/uv.lock         | stacks/python-uv/guidelines/python-coding-conventions.md    | you are editing the lock file: uv writes it, not a person
+
+# Test code, by the file name patterns of pytest (test_*.py, *_test.py) and its
+# fixture file conftest.py. The pattern matches the absolute path, and '*' matches
+# '/': '*/test_*.py' also matches each .py file under a folder whose name starts
+# with test_. This Stack has no test guideline of its own.
+*/test_*.py       | standards/guidelines/testing-strategy.md                    | you are editing a test: which kind of test, naming, test data
+*/test_*.py       | standards/guidelines/unit-testing.md                        | you are editing a test: what a unit test isolates and what it may not touch
+*_test.py         | standards/guidelines/testing-strategy.md                    | you are editing a test: which kind of test, naming, test data
+*_test.py         | standards/guidelines/unit-testing.md                        | you are editing a test: what a unit test isolates and what it may not touch
+*/conftest.py     | standards/guidelines/testing-strategy.md                    | you are editing the test fixtures: which kind of test, test data
+*/conftest.py     | standards/guidelines/unit-testing.md                        | you are editing the test fixtures: what a unit test isolates and what it may not touch

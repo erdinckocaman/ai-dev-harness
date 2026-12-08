@@ -10,7 +10,7 @@ contract text.
 service, and it serves small Python tools. It has no `start` and no `stop`: a library has no
 HTTP contract, and the close-out of a change has two obligations, not three
 (`../../kit/WORKFLOW.md`). Its rules are a sample, not the Python guidelines of a company:
-replace them with the rules of your copy.
+replace them with the rules of your copy (see "The rules").
 
 ## The service shape
 
@@ -79,12 +79,28 @@ is not current. `build` makes no distribution file: no wheel and no source archi
 - **The first build needs the network,** or a cache of uv that holds the packages: uv gets the
   packages of `uv.lock`, the build backend of the project, and the check tool.
 
+## The rules
+
+`guidelines/python-coding-conventions.md` holds five sample rules, PY-1 to PY-5. Three have the
+tag `stack-check`, and ruff checks them. Two have the tag `review`. `GUIDELINES.md` is the
+routing table, and `gate-routes.txt` gives the standards gate the paths: each `.py` file,
+`pyproject.toml` and `uv.lock` route to the guideline, and a test file of pytest (`test_*.py`,
+`*_test.py`, `conftest.py`) also routes to the two test guidelines of the common tree.
+
+The rules are a sample. They show the shape of the rules of a Stack and prove its check; they
+are not the Python guidelines of a company. The owner of a copy replaces them with the rules of
+the copy, in this folder only: the guidelines, `GUIDELINES.md`, `gate-routes.txt` and the values
+in `checks/`. A missing rule is not a permission. A service that must deviate from a rule records
+an ADR with the rule ID.
+
 ## The folder
 
 | Path | What it is |
 |---|---|
 | `manifest.env` | The manifest (`../CONTRACT.md`, "The manifest") |
 | `scripts/` | The operations; `scripts/lib/` holds the lookup of the tools, the record of the build output and the check tool |
+| `GUIDELINES.md` | The routing table of the rules of this Stack |
+| `guidelines/` | The sample rules of this Stack |
 | `checks/` | The values of the check: `requirements.txt` pins the check tool. `checks/env/` is its environment, which `build` makes and git ignores |
 | `gate-routes.txt` | The routes of this Stack for the standards gate |
 | `CODEBASE-NOTES.md` | The codebase map notes |
