@@ -1,0 +1,9 @@
+# The table of the rule IDs of the check of this Stack: one line for each code of ruff that the
+# check enables, "<code> <rule ID>". Each code maps to exactly one rule ID of
+# ../guidelines/python-coding-conventions.md, and each stack-check rule has one code or more.
+# The check enables exactly the codes of this table (../scripts/check.sh): ruff reports no other
+# code, except a file that it cannot parse, and that is "could not run".
+E501 PY-1
+F401 PY-2
+F841 PY-2
+E722 PY-3

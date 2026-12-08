@@ -25,7 +25,7 @@ for the `stack-check` rules.
 
 | Tool | What it reads | Values in |
 |---|---|---|
-| ruff | The Python sources of the service | `checks/` |
+| ruff | The Python sources of the service | `checks/ruff.toml`; the rule ID of each code: `checks/rule-ids.txt` |
 
 Run `kit/scripts/build.sh`, then `kit/scripts/check.sh`. The check never builds.
 

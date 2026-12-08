@@ -1,0 +1,11 @@
+# The configuration of ruff for the check of this Stack (../scripts/check.sh). check gives it to
+# ruff with --config, so that each configuration of ruff in the repository of the service has no
+# effect. The codes that the check enables are not here: check enables exactly the codes of
+# rule-ids.txt, so that each finding maps to one rule ID.
+
+# PY-1: a line has 88 characters or fewer.
+line-length = 88
+
+# The sources: each Python file of the repository. ruff skips the files that git ignores and the
+# folders of its default exclude list, the environment .venv/ among them.
+include = ["*.py", "*.pyi"]
