@@ -350,6 +350,20 @@ check_stack_block "a STACK that is a path" "$PATHSTACK" pathstack "names no Stac
 check_stack_block "a STACK in another case" "$UPPER" upper "STACK=Stack-One names no Stack folder"
 check_stack_block "a Stack with no route file" "$NOROUTES" noroutes "$H/stacks/no-routes/gate-routes.txt"
 check_stack_block "one repository, one of two Services with no STACK" "$HALF" half-bad "no value for STACK"
+#    A route file that the gate cannot use: a row it would skip, or a file it cannot read.
+cp "$H/stacks/stack-one/gate-routes.txt" "$SANDBOX/stack-one-routes"
+printf '%s\n' '*.one | stacks/stack-one/guidelines/one-code.md' >> "$H/stacks/stack-one/gate-routes.txt"
+check_stack_block "a Stack route file with a row of two fields" "$ALPHA" alpha "stacks/stack-one/gate-routes.txt:7"
+printf '%s\n' '*.one | stacks/stack-one/guidelines/one-code.md |  ' > "$H/stacks/stack-one/gate-routes.txt"
+check_stack_block "a Stack route file with an empty reason" "$ALPHA" alpha "stacks/stack-one/gate-routes.txt:1"
+cp "$SANDBOX/stack-one-routes" "$H/stacks/stack-one/gate-routes.txt"
+chmod 000 "$H/stacks/stack-one/gate-routes.txt"
+if [ -r "$H/stacks/stack-one/gate-routes.txt" ]; then
+  echo "skip a Stack route file that cannot be read: this user reads any file (root)"
+else
+  check_stack_block "a Stack route file that cannot be read" "$ALPHA" alpha "cannot be read"
+fi
+chmod 644 "$H/stacks/stack-one/gate-routes.txt"
 run_pre "this is not json, but it names $NOSTACK/src/main/A.one"
 assert_blocked "unparsed payload naming a repository with no STACK: blocked"
 assert_mentions "unparsed payload with no STACK: names the project folder" "$H/projects/nostack"
@@ -453,6 +467,23 @@ assert_mentions "missing route file: says so" "standards/gate-routes.txt"
 run_pre "$(edit_payload m1 file_path "$OUTSIDE/README.md")"
 assert_allowed "missing route file: unguarded edit allowed"
 mv "$H/standards/gate-routes.off" "$H/standards/gate-routes.txt"
+cp "$H/standards/gate-routes.txt" "$SANDBOX/common-routes"
+printf '%s\n' '*.one | standards/guidelines/core.md | a | b' >> "$H/standards/gate-routes.txt"
+run_pre "$(edit_payload m1 file_path "$ALPHA/README.md")"
+assert_blocked "common route file with a row of four fields: guarded edit blocked"
+assert_mentions "common route file with a bad row: names the file and the line" "standards/gate-routes.txt:4"
+run_pre "$(edit_payload m1 file_path "$OUTSIDE/README.md")"
+assert_allowed "common route file with a bad row: unguarded edit allowed"
+cp "$SANDBOX/common-routes" "$H/standards/gate-routes.txt"
+chmod 000 "$H/standards/gate-routes.txt"
+if [ -r "$H/standards/gate-routes.txt" ]; then
+  echo "skip a common route file that cannot be read: this user reads any file (root)"
+else
+  run_pre "$(edit_payload m1 file_path "$ALPHA/README.md")"
+  assert_blocked "common route file that cannot be read: guarded edit blocked"
+  assert_mentions "common route file that cannot be read: says so" "cannot be read"
+fi
+chmod 644 "$H/standards/gate-routes.txt"
 
 # 14. A harness with no projects/ folder guards nothing and does not crash.
 H2="$SANDBOX/bare-harness"

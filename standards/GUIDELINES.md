@@ -12,7 +12,8 @@ the task triggers.
 - **Read in place.** Do not copy a guideline into a service repository (`kit/WORKFLOW.md`,
   invariant 2).
 - **The gate.** `gate-routes.txt` lists the common routes that the standards gate enforces
-  from the edited path. Each Stack adds its own routes in `stacks/<stack>/gate-routes.txt`. The table below also routes on the kind of change. The gate cannot see the kind
+  from the edited path. Each Stack adds its own routes in `stacks/<stack>/gate-routes.txt`.
+  The table below also routes on the kind of change. The gate cannot see the kind
   of change, so you apply those rows yourself.
 
 ## How to read a rule

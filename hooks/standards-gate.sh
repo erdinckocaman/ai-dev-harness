@@ -47,10 +47,11 @@
 #     the field has an unknown name), but its raw text names a registered
 #     repository: only the base set ('*' rows) of the common routes and of the
 #     route file of the Stack of that Service is required.
-#   - The common route file is missing: a guarded edit is blocked.
+#   - The common route file is missing, cannot be read, or has a row that is not
+#     three fields with a value in each: a guarded edit is blocked.
 #   - A Service with no STACK value, with a STACK that names no Stack folder (a
-#     Stack name is lowercase letters, digits and hyphens), or with a Stack that
-#     has no route file: each edit in its source repository is blocked, also when
+#     Stack name is lowercase letters, digits and hyphens), or with a Stack whose
+#     route file is missing, cannot be read or has such a row: each edit in its source repository is blocked, also when
 #     another Service with the same repository has a valid STACK. The message names
 #     the project folder and the key. A missing value never means "no rules".
 #   - The gate itself fails in pre mode: the edit is blocked.
@@ -358,11 +359,30 @@ add_once() {
   esac
 }
 
+# route_file_problem <file>: prints why the gate cannot use a route file that exists:
+# it cannot be read, or a row is not three fields with a value in each. Prints nothing
+# when the file is usable. A row that the gate skipped would remove a rule, so the
+# gate blocks instead.
+route_file_problem() {
+  if [ ! -r "$1" ]; then
+    echo "the route file cannot be read: $1"
+    return
+  fi
+  awk -F'|' '
+    /^[[:space:]]*(#|$)/ { next }
+    {
+      ok = (NF == 3)
+      for (i = 1; ok && i <= 3; i++) { f = $i; gsub(/^[[:space:]]+|[[:space:]]+$/, "", f); if (f == "") ok = 0 }
+      if (!ok) { printf "a row is not <pattern> | <guideline> | <reason>: %s:%d\n", FILENAME, NR; exit }
+    }
+  ' "$1" 2>/dev/null || echo "the route file cannot be read: $1"
+}
+
 # stack_routes_of <project>: prints the route file of the Stack of the project.
-# Returns 1, and prints the reason on stdout, when the project has no valid STACK
-# or its Stack has no route file.
+# Returns 1, and prints the reason on stdout, when the project has no valid STACK,
+# or its Stack has no route file that the gate can use.
 stack_routes_of() {
-  local env="$PROJECTS/$1/service.env" stack dir
+  local env="$PROJECTS/$1/service.env" stack dir problem
   stack="$(service_env_get "$env" STACK)"
   if [ -z "$stack" ]; then
     echo "service.env has no value for STACK. Add the line STACK=<stack>."
@@ -379,12 +399,19 @@ stack_routes_of() {
     echo "      $dir/$ROUTE_FILE"
     return 1
   fi
+  problem="$(route_file_problem "$dir/$ROUTE_FILE")"
+  if [ -n "$problem" ]; then
+    echo "the route file of the Stack '$stack' of STACK is broken:"
+    echo "      $problem"
+    return 1
+  fi
   printf '%s\n' "$dir/$ROUTE_FILE"
 }
 
 pre_main() {
   local parsed session target="" candidate projects="" project name repo required \
-    missing="" reads_file guideline reason unparsed="" route_files file problems="" who
+    missing="" reads_file guideline reason unparsed="" route_files file answer problems="" who \
+    problem
   if [ -z "$service_env_lib" ]; then
     pre_without_lib
     return
@@ -449,16 +476,25 @@ EOF
     } >&2
     return 2
   fi
+  problem="$(route_file_problem "$ROUTES")"
+  if [ -n "$problem" ]; then
+    {
+      echo "BLOCKED by the standards gate: $problem"
+      echo "The gate cannot tell which guidelines this edit needs, so it blocks every edit in"
+      echo "a registered source repository. Fix standards/$ROUTE_FILE (bash standards/check-routes.sh)."
+    } >&2
+    return 2
+  fi
 
   # The routes of the edit: the common routes, plus the routes of the Stack of each
   # Service that holds the path. A Service with no valid STACK blocks the edit.
   route_files="$ROUTES"
   while IFS= read -r project; do
     [ -n "$project" ] || continue
-    if file="$(stack_routes_of "$project")"; then
-      route_files="$(add_once "$route_files" "$file")"
+    if answer="$(stack_routes_of "$project")"; then
+      route_files="$(add_once "$route_files" "$answer")"
     else
-      problems="${problems}  $PROJECTS/$project: $file"$'\n'
+      problems="${problems}  $PROJECTS/$project: $answer"$'\n'
     fi
   done <<EOF
 $projects
@@ -472,12 +508,14 @@ EOF
       echo "  $target"
       echo
       echo "The routes of an edit come from the Stack that STACK names in the service.env of"
-      echo "the project folder. With no valid STACK the gate cannot tell which guidelines this"
-      echo "edit needs, so it blocks each edit in this source repository:"
+      echo "the project folder. With no valid STACK, or no usable route file of the Stack, the"
+      echo "gate cannot tell which guidelines this edit needs, so it blocks each edit in this"
+      echo "source repository:"
       echo
       printf '%s' "$problems"
       echo
-      echo "Fix STACK in the service.env of the project folder, then retry the edit."
+      echo "Fix STACK in the service.env of the project folder, or the route file of the"
+      echo "Stack (bash standards/check-routes.sh), then retry the edit."
     } >&2
     return 2
   fi
