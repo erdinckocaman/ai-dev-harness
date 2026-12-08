@@ -1,0 +1,12 @@
+# gate-routes.txt -- the routes of this Stack for the standards gate, as data.
+#
+# The gate applies these rows, plus the common routes of standards/gate-routes.txt,
+# to each edit in the source repository of a Service whose STACK names this Stack.
+# The format is the format of standards/gate-routes.txt (its header). A guideline
+# path starts at the harness root: a guideline of this Stack folder, or of the
+# common tree. A kind of change that has a guideline in both layers gets a row for
+# each.
+#
+# Check: bash standards/check-routes.sh.
+#
+# No row yet: the rules of this Stack and their routes come with its guidelines.

@@ -1,0 +1,5 @@
+# The environment of the Service: build.sh makes it from uv.lock.
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
