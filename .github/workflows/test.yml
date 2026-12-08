@@ -16,6 +16,11 @@ on:
   push:
   pull_request:
 
+env:
+  # Maven Central answers a burst of requests with 429. Maven retries 3 times by default; retry
+  # more often, so that a busy runner does not fail a build.
+  MAVEN_OPTS: -Daether.connector.http.retryHandler.count=10
+
 jobs:
   macos:
     runs-on: macos-latest
@@ -31,8 +36,15 @@ jobs:
             stacks/*/checks/**/pom.xml
             stacks/*/sample/repo/**/pom.xml
 
-      - name: Install Maven
-        run: command -v mvn || brew install maven
+      # TOOLCHAIN pins maven:3.9, and the runner image holds a newer Maven. This step puts
+      # Maven 3.9 first on PATH. Keep the version in step with TOOLCHAIN.
+      - name: Install Maven 3.9
+        run: |
+          version=3.9.16
+          curl -fsSL --retry 5 "https://archive.apache.org/dist/maven/maven-3/$version/binaries/apache-maven-$version-bin.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/apache-maven-$version/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/apache-maven-$version/bin/mvn" -v
 
       - name: Standards gate
         if: ${{ !cancelled() }}
@@ -90,17 +102,30 @@ jobs:
     container:
       # JDK 21 and Maven 3.9 (TOOLCHAIN), with bash, git and the GNU tools.
       image: maven:3.9-eclipse-temurin-21
+      # An init process reaps each process that loses its parent. Without it, a Service that
+      # run-local.sh --stop killed stays a zombie of the container, and stop sees it as running.
+      options: --init
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/cache@v6
+      # The checkout belongs to the runner user, and the job runs as root. Git refuses such a
+      # work tree unless it is marked safe, and the check of the Stack folders needs git.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The save step runs also after a failed test, so that the next run does not download each
+      # artifact again from Maven Central.
+      - name: Restore the Maven cache
+        uses: actions/cache/restore@v6
         with:
           path: /root/.m2/repository
-          key: linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}
-          restore-keys: linux-m2-
+          key: linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-${{ github.run_id }}
+          restore-keys: |
+            linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-
+            linux-m2-
 
       # python3 is a tool of the harness core: the standards gate parses its hook payload with it.
       # The image holds no python3.
@@ -158,3 +183,15 @@ jobs:
             bash "$test" || status=1
           done
           exit "$status"
+
+      # A failed download leaves a *.lastUpdated file, and Maven does not try again for a day.
+      - name: Clean the Maven cache
+        if: ${{ always() }}
+        run: find /root/.m2/repository -name '*.lastUpdated' -delete 2>/dev/null || true
+
+      - name: Save the Maven cache
+        if: ${{ always() }}
+        uses: actions/cache/save@v6
+        with:
+          path: /root/.m2/repository
+          key: linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-${{ github.run_id }}
