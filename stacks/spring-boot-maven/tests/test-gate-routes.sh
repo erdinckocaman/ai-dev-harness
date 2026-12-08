@@ -5,8 +5,9 @@
 # Stack require, and the edit is allowed once those guidelines are read.
 #
 # The test builds a throwaway harness: a copy of the gate, of the service.env library, of
-# standards/, and of the route file and the guidelines of this Stack folder, with one project
-# whose STACK names this Stack. The behavior of the gate itself (two Stacks, the fail-closed
+# standards/, and of the route file and the guidelines of each Stack folder, with one project
+# whose STACK names this Stack. Thus each guideline of another Stack is in the copy, and each
+# case asserts that the gate does not demand it. The behavior of the gate itself (two Stacks, the fail-closed
 # cases, what counts as a read) is tested in hooks/test-standards-gate.sh.
 #
 # Usage: bash <this file>
@@ -25,19 +26,26 @@ mkdir -p "$TMPDIR" "$HOME"
 unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR
 
 H="$SANDBOX/harness"
-mkdir -p "$H/hooks" "$H/kit/scripts/lib" "$H/stacks/$stack" "$H/projects/svc"
+mkdir -p "$H/hooks" "$H/kit/scripts/lib" "$H/projects/svc"
 cp "$root/hooks/standards-gate.sh" "$H/hooks/"
 cp "$root/kit/scripts/lib/service-env.sh" "$H/kit/scripts/lib/"
 cp -R "$root/standards" "$H/standards"
-cp "$stack_dir/gate-routes.txt" "$H/stacks/$stack/"
-[ ! -f "$stack_dir/GUIDELINES.md" ] || cp "$stack_dir/GUIDELINES.md" "$H/stacks/$stack/"
-[ ! -d "$stack_dir/guidelines" ] || cp -R "$stack_dir/guidelines" "$H/stacks/$stack/guidelines"
+for each_dir in "$root"/stacks/*/; do
+  each_dir="${each_dir%/}"
+  [ -f "$each_dir/manifest.env" ] || continue
+  each="$H/stacks/${each_dir##*/}"
+  mkdir -p "$each"
+  [ ! -f "$each_dir/gate-routes.txt" ] || cp "$each_dir/gate-routes.txt" "$each/"
+  [ ! -f "$each_dir/GUIDELINES.md" ] || cp "$each_dir/GUIDELINES.md" "$each/"
+  [ ! -d "$each_dir/guidelines" ] || cp -R "$each_dir/guidelines" "$each/guidelines"
+done
 REPO="$SANDBOX/src/orders-service"
 mkdir -p "$REPO"
 printf 'STACK=%s\nSOURCE_REPO=%s\n' "$stack" "$REPO" > "$H/projects/svc/service.env"
 GATE="$H/hooks/standards-gate.sh"
 
-# Each guideline of the copy, as its path from the harness root.
+# Each guideline of the copy, of the common tree and of each Stack, as its path from the
+# harness root.
 ALL_GUIDELINES="$(cd "$H" && find standards stacks -type f \( -path '*/guidelines/*.md' -o -name GUIDELINES.md \) | sort)"
 
 pass=0
@@ -86,6 +94,12 @@ check_kind() {
   edit_file "$session" "$path"
   if [ "$last_code" = 0 ]; then report ok "$label: allowed once the routed set is read"; else report fail "$label: allowed once the routed set is read" "exit $last_code: $last_stderr"; fi
 }
+
+# The guard: the copy holds a guideline of another Stack, so that "does not demand" is a
+# real check of the rule "a route of a Stack never names another Stack".
+others="$(printf '%s\n' "$ALL_GUIDELINES" | grep '^stacks/' | grep -v "^stacks/$stack/" | wc -l | tr -d ' ')"
+if [ "$others" -gt 0 ]; then report ok "the copy holds guidelines of another Stack ($others)"
+else report fail "the copy holds guidelines of another Stack" "none found: the check of the other Stacks is empty"; fi
 
 # The base set: the common base rows and the routing table of this Stack.
 BASE="standards/GUIDELINES.md standards/guidelines/core-principles.md stacks/$stack/GUIDELINES.md"
