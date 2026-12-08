@@ -79,7 +79,29 @@ is not current. `build` makes no distribution file: no wheel and no source archi
 - **The first build needs the network,** or a cache of uv that holds the packages: uv gets the
   packages of `uv.lock`, the build backend of the project, and the check tool.
 
-## The check
+## The operation `test`
+
+`test` runs pytest in the environment of the service: `.venv/bin/pytest`, at the root of the
+repository, with an XML report. **`test` does not build.** With no build output, or with stale
+build output, it exits `3` and names `build.sh`. It never runs `uv sync` or `uv run`, and
+it never changes the environment. A changed source file needs no new build.
+
+- **A selector is a pytest node ID:** a path in the repository, relative to its root, with an
+  optional test name after `::`: `tests/test_text.py`, `tests/test_text.py::test_slug`,
+  `tests/test_text.py::TestSlug::test_empty`. Give one selector for each argument. With no
+  selector, pytest runs the full suite that the configuration of the service states.
+- **A selector that starts with `-` or `@` is a usage error,** exit `2`. pytest reads an
+  option also after `--`, and reads a file of arguments for `@<file>`. Thus no option of the
+  caller reaches pytest. `PYTEST_ADDOPTS` of the caller has no effect.
+- **The configuration of pytest in the repository stays in effect** (`pytest.ini`,
+  `[tool.pytest]` of `pyproject.toml`, `conftest.py`): it belongs to the service. Only
+  `check` ignores the configuration of the repository.
+- **The totals come from the XML report.** The total line counts the skipped tests in `tests`
+  and in `skipped`. A failed test, a collection error (for example an import error), and zero
+  tests (a selector with no match, a run where each test is skipped) are a failure, exit `1`.
+  An internal error of pytest is "could not run", exit `3`.
+
+## The operation `check`
 
 `check` runs ruff on the sources of the service, with the values of this Stack only
 (`checks/README.md`):
@@ -95,6 +117,26 @@ is not current. `build` makes no distribution file: no wheel and no source archi
   rule ID in the table (a file that ruff cannot parse) is "could not run", not a pass.
 - **`check` never builds.** With no build output or with stale build output, it exits `3` and
   names `build.sh`. A changed source file needs no new build.
+
+## The operation `version`
+
+A service of this Stack holds its version in two files: `version` in the table `[project]` of
+`pyproject.toml`, and the version of the entry of the project in `uv.lock`.
+`kit/scripts/set-version.sh` reads, sets and bumps it with `scripts/version.sh`:
+
+- **`read`** prints the static version of `pyproject.toml`. A version in `project.dynamic`,
+  or no version, is "could not run", exit `3`.
+- **`set`** writes the version in `pyproject.toml` and in the entry of the project in
+  `uv.lock`. It finds the entry with `PACKAGE_NAME`, normalized as `uv.lock` writes it (lower
+  case, each run of `-`, `_` and `.` is one `-`). It also corrects a `uv.lock` that drifted
+  from `pyproject.toml`. It changes only the version line of each file: no dependency version
+  changes. When a file cannot take the version (no `uv.lock`, no entry of `PACKAGE_NAME`),
+  `set` changes no file and exits `3`.
+- Both acts read the files with the interpreter of the pin (`scripts/lib/version.py`), and
+  they do not run uv. `uv version` locks again, and with an empty cache of uv that needs the
+  network. Thus `set` needs no network, and it does not change the environment of the service.
+- **After a `set`, the build output is stale:** `pyproject.toml` changed. `test` and `check`
+  exit `3` until you run `build.sh` again. `build` accepts the `uv.lock` that `set` wrote.
 
 ## The rules
 
