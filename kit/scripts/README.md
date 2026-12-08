@@ -42,12 +42,13 @@ The `new-project` skill writes it from the source repository when it creates the
 
 | Key | Value | Read by |
 |---|---|---|
-| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh` and `set-version.sh` call the operation of the Stack |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` call the operation of the Stack |
 | `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
-| `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | `run-local.sh` messages |
-| `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: port check and `--stop` |
+| `SERVICE_NAME` | The container module name without `-container`; the root `artifactId` for a single-module service | No script. It names the service |
+| `SERVICE_PORT` | `server.port` of the container module | `run-local.sh`: the port of the port check, of the probe and of `--stop`, when `SERVER_PORT` is not set |
 | `CONTAINER_MODULE` | The `*-container` module directory; `.` for a single-module service | `run-local.sh`: the module it launches |
-| `MAIN_CLASS` | Simple name of the `@SpringBootApplication` class | `run-local.sh --stop`: tells the service's JVM from another port holder |
+| `MAIN_CLASS` | Simple name of the `@SpringBootApplication` class | No script. It names the class that `CONTAINER_MODULE` starts |
+| `HEALTH_PATH` | Optional. The path of the health probe, for example `/actuator/health` | `run-local.sh`: the probe wants status `200` on it. Without the key, any HTTP response on `/` answers |
 | `HELM_CHART` | The directory under `k8s/helm/` | No script. It records the chart whose `appVersion` the version operation of the Stack rewrites (`set-version.sh`) |
 | `ROOT_ARTIFACT_ID` | `artifactId` of the root `pom.xml` | `set-version.sh` (the version operation of the Stack): finds the root version |
 | `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD`; the check of a Stack lists the changed files since it |
@@ -78,65 +79,71 @@ The tests: `scripts/test-dispatch.sh` runs `build.sh` against stub Stacks in a t
 
 ---
 
-## `run-local.sh` — start the service locally with an env file
+## `run-local.sh` — start the service locally, or stop it
 
-Loads a `KEY=VALUE` env file (skipping comments and blank lines), pins the JDK
-(`MS_KIT_JDK`, default `21`), and launches the service's container module
-(`CONTAINER_MODULE`) via `mvn spring-boot:run`. The Spring profiles activated are
-`<profile>,local`.
+The neutral entry point of the optional operations `start` and `stop`
+(`../../stacks/CONTRACT.md`, "`start` and `stop`"). It reads `STACK` in `service.env` and
+runs the start script of that Stack, or with `--stop` its stop script, in the source repository.
+It names no build tool. A Stack supplies both operations or neither: for a Stack with neither,
+`run-local.sh` exits `2` and says that the Stack has no `start`.
 
 ```bash
 scripts/run-local.sh --project orders-service
-scripts/run-local.sh --project orders-service --env ~/.ms-kit/local.env --profile dev
+scripts/run-local.sh --project orders-service --timeout 300 -- --env ~/.ms-kit/local.env --profile dev
+scripts/run-local.sh --project orders-service --stop
 ```
 
-Run it in the background: it builds every module first, then holds the terminal while the
-service runs.
+`start` builds when the build output is not current, starts the service in the background,
+waits until its health probe answers, prints the path of the log file, and returns. It does not
+hold the terminal: the service runs until `--stop`. The output ends with these lines:
+
+```
+probe: http://127.0.0.1:8080/actuator/health 200
+log: /path/to/harness/projects/orders-service/.run/service.log
+start: passed
+```
 
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--env <path>` | `$MS_KIT_ENV_FILE`, else `~/.ms-kit/local.env` | Path to the env file |
-| `--profile <name>` | `local` | Spring profile to activate; `local` is always appended after it |
 | `--repo <path>` | `SOURCE_REPO` | Source repo path |
-| `--stop` | — | Stop a running instance and exit; no repo and no build needed |
+| `--timeout <seconds>` | `120` | The time limit of the wait for the health probe |
+| `--stop` | — | Stop the service that `run-local.sh` started, then exit |
 
-The env file is **exported line by line, never sourced**. A `KEY=VALUE` file is not a shell
-script: zsh stops at the first key that is not a valid identifier (`SOME_KEY-PREFIX=…`), and
-bash cuts a value at an unquoted `;` (a connection string loses its second half). Invalid keys
-are skipped with a warning.
+Each other argument goes to the Stack; the header of `stacks/<stack>/scripts/start.sh` states
+them. Put them after `--` when one of them could be a flag of `run-local.sh`.
 
-### Failure guards
+- **The health probe** is one HTTP GET on the local port of the service, once a second. With a
+  probe path (in a Stack key of `service.env`), "answers" means status `200` on that path. With
+  no path, it means any HTTP response on `/`. One helper of the kit makes the wait
+  (`lib/service-run.sh`), so each Stack has the same meaning of "started".
+- **Two failure guards.** Before the build, `start` exits `3` when a process holds the port: a
+  second instance never runs a full build only to die on the port. A failed start is found
+  before the time limit: when the service stops, or its log shows a failure (for example the
+  failure banner of Spring, which Maven hides behind `BUILD SUCCESS` with
+  `spring-boot-devtools`), `start` exits `1` at once, with the reason. After a failed start,
+  the time limit, or `Ctrl-C` during the wait, `start` stops the service that it started.
+- **Stopping.** `--stop` stops only the service that `start` started: the whole process group
+  of the launch (for example Maven and the JVM that it forked), `SIGTERM` first and `SIGKILL`
+  after 20 seconds. It never stops another process that holds the port: then it exits `3`.
+  `--stop` takes the arguments of the start, so the start command plus `--stop` stops the
+  service.
+- **The state** of a started service (its process group and port) and its log file are in the
+  run folder of the project, `projects/<name>/.run/`, which git ignores. A service that was not
+  started by `run-local.sh`, for example an IDE run, is "another process" for both guards.
 
-Two failure modes are checked explicitly, because neither surfaces on its own:
+Exit status of start: `0` the probe answered, `1` the build or the start failed or the probe
+did not answer in time, `2` usage error or a Stack with no `start`, `3` another process holds
+the port, or a tool is missing. Exit status of stop: `0` the port is free (also when the service
+did not run), `1` the service does not stop, `2` usage error, `3` another process holds the
+port. The last line of the output is the result line, `start: passed`, `stop: passed`, or the
+reason.
 
-- **Port already in use.** Before building, the script fails if the HTTP port is already
-  bound, naming the offending PID. Without this a second instance runs a full reactor build
-  only to die on `Port … was already in use`. The port checked is `$SERVER_PORT` if the env
-  file sets it (Spring relaxed binding maps it onto `server.port`), otherwise `SERVICE_PORT`.
-- **Failed startup reported as success.** `spring-boot-devtools` runs the application on the
-  `restartedMain` thread, so Maven's main thread returns normally and prints `BUILD SUCCESS`
-  **even when the Spring context fails to refresh** — a failed startup would otherwise exit
-  `0`. The script scans the run output for Spring's failure markers and exits `1`, reporting the
-  root cause. Without devtools the guard is harmless.
-
-### Stopping
-
-```bash
-scripts/run-local.sh --project orders-service --stop
-```
-
-A launch is a **three-process chain** — the script, the Maven process, and the forked
-application JVM that actually holds the port. `Ctrl-C` in the launching terminal tears the
-whole chain down, but a background or orphaned launch does not: killing only the JVM leaves
-Maven behind, and killing only Maven orphans the JVM. `--stop` locates the process listening
-on the port, walks *up* to its Maven and script ancestors, and terminates all of them,
-`SIGTERM` first and `SIGKILL` only if the port is still bound after 20s.
-
-It refuses to kill a process that holds the port but is not the service — its command line
-names neither `MAIN_CLASS` nor the source repository — so an unrelated listener is reported
-rather than killed. Exit status is `0` when the port ends up free (including when nothing was
-running), `1` otherwise.
+The arguments of the start script, the source of its probe path, and how it finds the port
+belong to the Stack: the header of `stacks/<stack>/scripts/start.sh` states them. For example, a
+Stack can take a developer env file (`--env <file>`; the default is `$MS_KIT_ENV_FILE`, else
+`~/.ms-kit/local.env`), and export it line by line, never sourced: a `KEY=VALUE` file is not a
+shell script.
 
 ---
 

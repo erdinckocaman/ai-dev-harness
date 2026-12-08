@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for the dispatch of the Stack contract at its outer seam: a neutral entry point
-# (kit/scripts/build.sh, kit/scripts/test.sh, kit/scripts/check.sh, kit/scripts/set-version.sh)
-# in, its exit status and output out.
+# (kit/scripts/build.sh, kit/scripts/test.sh, kit/scripts/check.sh, kit/scripts/set-version.sh,
+# kit/scripts/run-local.sh) in, its exit status and output out.
 #
 # The test writes two stub Stacks, "stub" and "other", in a temp folder and moves the Stack
 # folder there with MS_KIT_STACKS_DIR, as it moves the projects folder with MS_KIT_PROJECTS_DIR.
@@ -11,6 +11,9 @@
 # also runs the commit check of the harness core, on small git repositories. The cases of the
 # commit check itself are in kit/scripts/test-check.sh. The version script of the stub keeps the
 # version in the file VERSION of the source repository, and logs each call in version-calls.
+# A third stub Stack, "pair", has the optional pair start and stop. Its scripts use the kit
+# helpers of lib/service-run.sh on a local port where no process listens, so each start of it
+# fails or does not wait. The conformance test covers a start that the probe answers.
 # The test needs no JDK, and it names no real Stack.
 #
 # Usage: bash kit/scripts/test-dispatch.sh
@@ -19,12 +22,19 @@ here="$(cd "$(dirname "$0")" && pwd -P)"
 build="$here/build.sh"
 test_sh="$here/test.sh"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$tmp"' EXIT
+# stop_stubs — stops a Service of the stub Stack "pair" that a failed case left behind.
+stop_stubs() {
+  local name
+  for name in pair pair-two; do
+    STUB_START=wait "$here/run-local.sh" --project "$name" --stop > /dev/null 2>&1
+  done
+}
+trap 'stop_stubs; rm -rf "$tmp"' EXIT
 pass=0 fail=0
 export MS_KIT_PROJECTS_DIR="$tmp/projects"
 export MS_KIT_STACKS_DIR="$tmp/stacks"
 mkdir -p "$MS_KIT_PROJECTS_DIR" "$MS_KIT_STACKS_DIR" "$tmp/repo" "$tmp/other-repo"
-unset STUB_EXIT STUB_TOTALS
+unset STUB_EXIT STUB_TOTALS STUB_START STUB_COMMAND STUB_PATH MS_KIT_START_TIMEOUT
 
 # --- Fixture ----------------------------------------------------------------------------------
 
@@ -559,21 +569,213 @@ fi
 out="$("$set_version_sh" --help 2>&1)"; got=$?
 expect "set-version.sh --help prints the usage" 0 "Usage:" "bump [patch|minor|major]"
 
+# --- run-local.sh: start and stop --------------------------------------------------------------
+
+run_local="$here/run-local.sh"
+mkdir -p "$tmp/pair-repo"
+
+# A stub Stack with the optional pair. Its start script runs in the mode STUB_START:
+#   args    prints its arguments and MS_KIT_START_TIMEOUT, and exits with STUB_EXIT;
+#   launch  starts "sleep 60" with stack_launch and returns at once;
+#   wait    checks the port with stack_port_check, then starts STUB_COMMAND with stack_start on
+#           STUB_PORT, with the failure pattern BOOM.
+# Its stop script prints its arguments and exits with STUB_EXIT in the mode args; else it runs
+# stack_stop on STUB_PORT.
+put "$MS_KIT_STACKS_DIR/pair/manifest.env" <<'EOF'
+CONTRACT_VERSION=1
+OPTIONAL_OPERATIONS=start stop
+SERVICE_ENV_KEYS=
+TOOLCHAIN=
+EOF
+put "$MS_KIT_STACKS_DIR/pair/scripts/start.sh" <<'EOF'
+#!/usr/bin/env bash
+source "$MS_KIT_LIB_DIR/stack.sh"
+case "${STUB_START:-args}" in
+  args)
+    echo "stub start: args=$*"
+    echo "stub start: timeout=$MS_KIT_START_TIMEOUT"
+    exit "${STUB_EXIT:-0}"
+    ;;
+  launch)
+    stack_port_check "$STUB_PORT" || stack_result start 3 "$stack_port_reason"
+    stack_launch "$STUB_PORT" sleep 60 || stack_result start 3 "no launch"
+    stack_result start 0
+    ;;
+  wait)
+    stack_port_check "$STUB_PORT" || stack_result start 3 "$stack_port_reason"
+    # shellcheck disable=SC2086
+    stack_start "$STUB_PORT" "${STUB_PATH:-}" BOOM $STUB_COMMAND && stack_result start 0
+    stack_result start 1 "$stack_start_reason"
+    ;;
+esac
+EOF
+put "$MS_KIT_STACKS_DIR/pair/scripts/stop.sh" <<'EOF'
+#!/usr/bin/env bash
+source "$MS_KIT_LIB_DIR/stack.sh"
+if [ "${STUB_START:-args}" = args ]; then
+  echo "stub stop: args=$*"
+  exit "${STUB_EXIT:-0}"
+fi
+stack_stop "$STUB_PORT"
+status=$?
+[ "$status" -eq 0 ] && stack_result stop 0
+stack_result stop "$status" "$stack_stop_reason"
+EOF
+chmod +x "$MS_KIT_STACKS_DIR/pair/scripts/start.sh" "$MS_KIT_STACKS_DIR/pair/scripts/stop.sh"
+project pair "STACK=pair" "SOURCE_REPO=$tmp/pair-repo"
+project pair-two "STACK=pair" "SOURCE_REPO=$tmp/pair-repo"
+
+# run_local <args...> — runs run-local.sh; the output in $out, the exit status in $got.
+run_local() {
+  out="$("$run_local" "$@" 2>&1)"; got=$?
+}
+
+# A local port where no process listens: the stub never answers on it.
+STUB_PORT=47613
+while (exec 3<>"/dev/tcp/127.0.0.1/$STUB_PORT") 2>/dev/null; do STUB_PORT=$((STUB_PORT + 1)); done
+export STUB_PORT
+
+# group_of <output> — the process group that the line of stack_launch names in the output.
+group_of() {
+  printf '%s\n' "$1" | sed -n 's/^Started the Service in the background: process group \([0-9]*\).*/\1/p' | head -n 1
+}
+
+# expect_gone <case> <process group> — no process of the group runs.
+expect_gone() {
+  if [ -n "$2" ] && ! kill -0 -- "-$2" 2>/dev/null; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s: the process group "%s" still runs, or the output names none\n%s\n\n' "$1" "$2" "$out"
+  fi
+}
+
+# expect_fast <case> — the last case took less than 30 seconds (SECONDS counts from its start).
+expect_fast() {
+  if [ "$SECONDS" -lt 30 ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); printf 'FAIL %s: it took %s s\n\n' "$1" "$SECONDS"
+  fi
+}
+
+run_local --project good
+expect "run-local.sh for a Stack with no start is a usage error" 2 \
+  "start: usage error: the Stack 'stub' has no start"
+expect_no "a Stack with no start never reaches a Stack script" "stub build:"
+run_local --project good --stop
+expect "run-local.sh --stop for a Stack with no stop is a usage error" 2 \
+  "stop: usage error: the Stack 'stub' has no stop"
+
+run_local --project pair --env some.env --profile dev
+expect "run-local.sh calls the start script of the Stack with the other arguments" 0 \
+  "stub start: args=--env some.env --profile dev"
+expect "the time limit of start is 120 seconds by default" 0 "stub start: timeout=120"
+run_local --project pair --timeout 7
+expect "--timeout sets the time limit of start" 0 "stub start: timeout=7" "stub start: args="
+run_local --project pair --timeout=9 -- --timeout 3
+expect "--timeout=<n> sets the time limit; an argument after -- goes to the Stack" 0 \
+  "stub start: timeout=9" "stub start: args=--timeout 3"
+for bad in abc 0 -5 1.5 07; do
+  run_local --project pair --timeout "$bad"
+  expect "--timeout $bad is a usage error" 2 "--timeout"
+done
+run_local --project pair --timeout
+expect "--timeout with no value is a usage error" 2 "--timeout"
+run_local --project pair --stop --timeout 5
+expect "--timeout with --stop is a usage error" 2 "--timeout"
+run_local --project pair --stop
+expect "run-local.sh --stop calls the stop script of the Stack" 0 "stub stop: args="
+for status in 0 1 2 3; do
+  out="$(STUB_EXIT=$status "$run_local" --project pair 2>&1)"; got=$?
+  expect "exit $status of the start script reaches the caller" "$status" "stub start:"
+  out="$(STUB_EXIT=$status "$run_local" --project pair --stop 2>&1)"; got=$?
+  expect "exit $status of the stop script reaches the caller" "$status" "stub stop:"
+done
+out="$(STUB_EXIT=7 "$run_local" --project pair 2>&1)"; got=$?
+expect "an exit status of the start script outside the contract is could not run" 3 "exited 7"
+run_local --help
+expect "run-local.sh --help prints the usage" 0 "Usage:" "--stop" "--timeout"
+run_local --project pair-missing
+expect "run-local.sh stops on an unknown project" 2 "pair-missing"
+
+# The helpers of the kit: stack_start, stack_stop, stack_port_check. The stub never answers, so
+# these cases cover each way that a start fails, and the stop.
+export STUB_START=wait
+out="$(STUB_COMMAND="sleep 60" "$run_local" --project pair --timeout 2 2>&1)"; got=$?
+expect "a Service that does not answer within the time limit is exit 1" 1 \
+  "the probe did not answer within 2 s" "start: failed"
+expect "the wait names the probe: any HTTP response on / when the Service names no path" 1 \
+  "GET http://127.0.0.1:$STUB_PORT/ (any HTTP response, at most 2 s)"
+expect "a failed start prints the path of the log file" 1 "log: $MS_KIT_PROJECTS_DIR/pair/.run/service.log"
+expect_gone "a Service that does not answer in time is stopped" "$(group_of "$out")"
+
+out="$(STUB_COMMAND="sleep 60" STUB_PATH=health "$run_local" --project pair --timeout 1 2>&1)"; got=$?
+expect "with a probe path, the wait wants status 200 on that path" 1 \
+  "GET http://127.0.0.1:$STUB_PORT/health (status 200, at most 1 s)"
+
+SECONDS=0
+out="$(STUB_COMMAND="sh -c exit" "$run_local" --project pair --timeout 60 2>&1)"; got=$?
+expect "a Service that stops before it answers is exit 1" 1 \
+  "the Service stopped before it answered" "start: failed"
+expect_fast "a Service that stops is a failure before the time limit"
+
+SECONDS=0
+out="$(STUB_COMMAND='sh -c echo${IFS}BOOM;sleep${IFS}60' "$run_local" --project pair --timeout 60 2>&1)"; got=$?
+expect "a log line that matches the failure pattern is exit 1" 1 \
+  "its log shows a failed start: BOOM" "start: failed"
+expect_fast "a failure line in the log is a failure before the time limit"
+expect_gone "a Service whose log shows a failed start is stopped" "$(group_of "$out")"
+
+out="$(STUB_START=launch "$run_local" --project pair 2>&1)"; got=$?
+expect "stack_launch starts the Service in the background and returns" 0 "start: passed"
+launched="$(group_of "$out")"
+if [ -n "$launched" ] && kill -0 -- "-$launched" 2>/dev/null; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); printf 'FAIL the launched Service runs after start returns\n%s\n\n' "$out"
+fi
+
+out="$(STUB_START=launch "$run_local" --project pair 2>&1)"; got=$?
+expect "start when the Service already runs is could not run" 3 "already runs" \
+  "process group $launched" "--stop"
+out="$(STUB_START=launch "$run_local" --project pair-two 2>&1)"; got=$?
+expect "the Service of one project is not the Service of another" 0 "start: passed"
+launched_two="$(group_of "$out")"
+
+run_local --project pair --stop
+expect "stop stops the Service that start launched" 0 "process group $launched" \
+  "The port $STUB_PORT is free." "stop: passed"
+expect_gone "stop stops each process of the Service" "$launched"
+if [ -n "$launched_two" ] && kill -0 -- "-$launched_two" 2>/dev/null; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); printf 'FAIL stop stops only the Service of its own project\n'
+fi
+
+run_local --project pair --stop
+expect "stop when the Service does not run exits 0 when the port is free" 0 \
+  "The Service does not run" "stop: passed"
+run_local --project pair-two --stop
+expect "stop of the second project" 0 "process group $launched_two" "stop: passed"
+expect_gone "stop of the second project stops its Service" "$launched_two"
+unset STUB_START
+
 # --- STACK ------------------------------------------------------------------------------------
 
 project no-stack "SOURCE_REPO=$tmp/repo"
 run --project no-stack
-expect "a missing STACK is exit 2" 2 "STACK" "other, stub"
+expect "a missing STACK is exit 2" 2 "STACK" "other, pair, stub"
 expect_no "a missing STACK never reaches a Stack" "stub build:"
 
 project unknown-stack "STACK=nope" "SOURCE_REPO=$tmp/repo"
 run --project unknown-stack
-expect "a STACK with no Stack folder is exit 2" 2 "STACK" "nope" "other, stub"
+expect "a STACK with no Stack folder is exit 2" 2 "STACK" "nope" "other, pair, stub"
 expect_no "a file in the Stack folder is not listed as a Stack" "CONTRACT.md"
 
 project bad-stack "STACK=../stacks/stub" "SOURCE_REPO=$tmp/repo"
 run --project bad-stack
-expect "a STACK that is not a folder name is exit 2" 2 "STACK" "other, stub"
+expect "a STACK that is not a folder name is exit 2" 2 "STACK" "other, pair, stub"
 
 project upper-stack "STACK=Stub" "SOURCE_REPO=$tmp/repo"
 out="$(LC_ALL=en_US.UTF-8 LC_COLLATE=en_US.UTF-8 "$build" --project upper-stack 2>&1)"; got=$?

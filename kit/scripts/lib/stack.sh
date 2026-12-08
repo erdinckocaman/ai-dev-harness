@@ -27,10 +27,16 @@
 #                                   helpers of lib/changes.sh, sourced here. A Stack check lists
 #                                   the changed files with them and holds no git logic of its own.
 #
+#   stack_port_check, stack_start, stack_probe, stack_launch, stack_stop
+#                                   the start and the stop of a Service, and the wait for its
+#                                   health probe: the helpers of lib/service-run.sh, sourced here.
+#
 # The entry point gives TOOLCHAIN in MS_KIT_TOOLCHAIN. Runs on bash 3.2.
 
 # shellcheck source=changes.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/changes.sh"
+# shellcheck source=service-run.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/service-run.sh"
 
 stack_pin() {
   local entry entries=()

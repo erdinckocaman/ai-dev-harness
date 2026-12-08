@@ -17,10 +17,11 @@ as the team keeps them.
    ([ADR-0002](../docs/adr/0002-one-kit-not-a-copied-template.md)).
 3. **Scripts that do not lie.** Each script exists because a plain command reported success
    when something was wrong:
-   - `run-local.sh` — with `spring-boot-devtools`, Maven prints `BUILD SUCCESS` even when the
-     Spring context fails to start. The script reads the run output and exits `1`. It also
-     stops the full script → Maven → JVM chain, and never kills a process that is not the
-     service.
+   - `run-local.sh` — a started process is not a started service, and with
+     `spring-boot-devtools` Maven prints `BUILD SUCCESS` even when the Spring context fails to
+     start. The script returns only when the health probe of the service answers, and exits `1`
+     when the service fails or does not answer in time. `--stop` stops the whole process group
+     of the launch, and never a process that the script did not start.
    - `test.sh` — a test tool can pass when no test ran, for example on a selector with no
      match, and can print wrong counts. The script ends with one total line (tests, failures,
      errors, skipped) from the reports of the run, and fails when zero tests ran.
@@ -68,7 +69,7 @@ the workspace root, then:
 ```bash
 cd projects/orders-service
 ../../kit/scripts/set-version.sh               # print the current version
-../../kit/scripts/run-local.sh --env ~/.ms-kit/local.env
+../../kit/scripts/run-local.sh                # returns when the service answers
 ../../kit/scripts/run-suite.sh --env local --app-version 1.2.0
 ../../kit/scripts/run-local.sh --stop
 ```
@@ -82,16 +83,14 @@ The variables use the prefix `MS_KIT_` (microservice kit).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that `run-local.sh` loads |
-| `MS_KIT_JDK` | `21` | The JDK version that `run-local.sh` pins |
+| `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that the start of a Stack can load (`run-local.sh`; the header of `stacks/<stack>/scripts/start.sh`) |
 
 `service.env` keys: [`scripts/README.md`](scripts/README.md#serviceenv).
 
 ## Requirements and limits
 
-- bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `lsof`; Maven; [hurl](https://hurl.dev)
+- bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `ps`; Maven; [hurl](https://hurl.dev)
   8.x for the acceptance suites.
-- `run-local.sh` finds the JDK with `/usr/libexec/java_home`, so it is macOS-only today.
 - The scripts assume a multi-module Maven reactor with one `*-container` module that starts the
   application, an optional Helm chart, and strict `MAJOR.MINOR.PATCH` versions. A service that
   does not fit records the gap in its own `AGENTS.md`; extend a script when real work needs it.

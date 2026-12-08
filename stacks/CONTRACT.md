@@ -204,6 +204,66 @@ kit/scripts/set-version.sh [--project <name>] [--repo <path>] bump [patch|minor|
   `read` that exits `0` with an output that is not one line; `1` when the second read does
   not give the target. `version` edits files only: it never runs git, commits, tags or builds.
 
+### `start` and `stop`
+
+`start` starts the service locally in the background and returns when it answers. `stop` stops
+it. The pair is optional: a Stack supplies both scripts or neither, and its manifest lists
+`start stop` in `OPTIONAL_OPERATIONS` exactly when it supplies them.
+
+```bash
+kit/scripts/run-local.sh [--project <name>] [--repo <path>] [--timeout <seconds>] [--] [<argument>...]
+kit/scripts/run-local.sh [--project <name>] [--repo <path>] --stop [--] [<argument>...]
+```
+
+- **The entry point.** `run-local.sh` takes `--stop` and `--timeout` itself, and gives each
+  other argument to the Stack, in order. The arguments belong to the Stack: the header of
+  `scripts/start.sh` states them. `--timeout` is the time limit of the wait for the probe, in
+  whole seconds: 120 by default. The entry point gives it to the Stack in
+  `MS_KIT_START_TIMEOUT`. A `--timeout` that is not a whole number of 1 or more, and
+  `--timeout` with `--stop`, are usage errors.
+- **A Stack with no pair.** When `OPTIONAL_OPERATIONS` of the manifest does not list the pair,
+  `run-local.sh` exits `2`, and its last line says that the Stack has no `start`
+  (`start: usage error: the Stack '<stack>' has no start: ...`), or no `stop` with `--stop`.
+- **`start`** builds when the build output is not current, starts the service in the
+  background, waits for the health probe, prints the path of the log file, and returns. It does
+  not hold the terminal: the service runs until `stop`. Two failure guards stay in each Stack:
+  - **the port check, before the build:** when a process holds the port, `start` exits `3`
+    before it builds;
+  - **a failed start before the time limit:** when the service stops before it answers, or its
+    log shows a failure, `start` exits `1` at once, and does not wait for the time limit.
+- **The health probe** is one HTTP GET on `127.0.0.1` and the port of the service, repeated
+  once a second until it answers or the time limit ends. When the service names a probe path,
+  "answers" means status `200` on that path. When it names none, "answers" means any HTTP
+  response on `/`. Where the probe path comes from belongs to the Stack (a key of its own in
+  `service.env`).
+- **One helper of the kit makes the wait,** `stack_start` (see "The helpers of the kit"), so
+  each Stack with `start` has the same meaning of "started". It also gives the output lines of
+  a success: `probe: <url> <200|any>` names the probe that answered and what it wanted, and
+  `log: <file>` names the log file. A failure prints the reason and `log: <file>` too. On a
+  failure, on the time limit and on an interrupt, the helper stops the service that it started.
+- **`stop`** stops only the service that `start` started, and exits `0` when the port is free,
+  also when the service did not run. It never stops another process that holds the port: then
+  it exits `3`. The helper `stack_stop` signals the process group of the service, so the whole
+  chain goes (for example the build tool and the program that it forked): `SIGTERM` first,
+  `SIGKILL` after 20 seconds. `stop` takes the arguments of `start`, so the command of the start
+  plus `--stop` stops the service.
+- **The state of a started service** is in the run folder of the project,
+  `projects/<name>/.run/`, which git ignores: the process group, the start time of its leader,
+  the port, and the log file. It depends on no setting of the shell, so a `stop` from another
+  shell finds the service. A process group whose leader has another start time is not the
+  service.
+- **No tool of one system.** The probe and the port check use the `/dev/tcp` of bash (a port is
+  held when a process accepts a connection on `127.0.0.1` or `::1`), the process group comes
+  from bash (`set -m`), and the start time from `ps`: no `lsof`, no `curl`, no `setsid`.
+- **Output:** the Stack chooses the lines before the last one. The last line is the result line:
+  `start: passed`, `start: failed: <reason>`, `start: could not run: <reason>`, and the same for
+  `stop`.
+- **Exit status of `start`:** `0` the probe answered; `1` the build or the start failed, or the
+  probe did not answer within the time limit; `2` a wrong argument, or a Stack with no `start`;
+  `3` another process holds the port, or a tool is missing.
+- **Exit status of `stop`:** `0` the port is free; `1` the service does not stop; `2` a wrong
+  argument, or a Stack with no `stop`; `3` another process holds the port.
+
 ## The result line
 
 The last line of the output of a Stack script is its result line: `<operation>: passed`,
@@ -274,9 +334,15 @@ A Stack script can source `$MS_KIT_LIB_DIR/stack.sh`:
 | `changes_files <filter>` | Prints the files that the branch changes since the default branch (the merge base of `origin/<DEFAULT_BRANCH>` and `HEAD`), in the working tree: one path for each line, relative to the repository. `<filter>` is the letters of `git diff --diff-filter` (`A` added, `M` modified, `R` renamed, the new path, ...). With `A`, the untracked files that git does not ignore count as added |
 | `changes_old_files <filter>` | Prints `<status><tab><path>` for each file of the default branch that the working tree modifies (`M`), deletes (`D`) or renames (`R`): the path before the change |
 | `changes_commits`, `changes_base` | Print the commits `origin/<DEFAULT_BRANCH>..HEAD`, oldest first, and the merge base |
+| `stack_port_check <port>` | Returns 0 when no process accepts a connection on the local port; else 1, with the reason in `stack_port_reason` (the service that `start` started still runs, or another process holds the port) |
+| `stack_start <port> <probe path> <failure pattern> <command...>` | Starts the command in the background (`stack_launch`) and waits for the health probe, at most `MS_KIT_START_TIMEOUT` seconds. Returns 0 when the probe answered, after the lines `probe: <url> <200\|any>` and `log: <file>`. Returns 1, with the reason in `stack_start_reason`, when the service stops before it answers, when a line of its log matches the failure pattern (an extended regular expression; empty for none), or at the time limit; it then stops the service |
+| `stack_probe <port> [<path>]` | One HTTP GET on `127.0.0.1:<port>`: returns 0 for status 200 on the path, or with no path for any HTTP response on `/` |
+| `stack_launch <port> <command...>` | Starts the command in the background, in a process group of its own, with its output in the log file (`stack_log`), records it for `stop`, and returns at once; sets `stack_launch_pid` |
+| `stack_stop <port>` | Stops the service that `stack_launch` started for the project (its process group), then checks its port. Returns 0 when the port is free, also when the service did not run; 1 when the service does not stop; 3 when another process holds the port, which it never signals. The reason is in `stack_stop_reason` |
 
 The `changes_` helpers are in `kit/scripts/lib/changes.sh`; `stack.sh` sources it, and the commit
-check of the core uses it too. When the changes cannot be found (no git repository, no
+check of the core uses it too. The helpers of `start` and `stop` are in
+`kit/scripts/lib/service-run.sh`; `stack.sh` sources it. When the changes cannot be found (no git repository, no
 `origin/<DEFAULT_BRANCH>`), a helper prints the reason as one line and returns `1`: the check
 that needs it could not run.
 
@@ -321,6 +387,7 @@ The script gets its context in the environment:
 | `MS_KIT_STACK`, `MS_KIT_STACK_DIR` | The Stack name and its folder |
 | `MS_KIT_LIB_DIR` | `kit/scripts/lib`, the helpers of the kit (see "The helpers of the kit") |
 | `MS_KIT_TOOLCHAIN` | `TOOLCHAIN` of the manifest |
+| `MS_KIT_START_TIMEOUT` | `run-local.sh` only: the time limit of the wait for the probe, in seconds (`--timeout`, else 120) |
 | `MS_KIT_SVC_<KEY>` | The value of each common key and each Stack key of `service.env`, empty when the file does not set it. A relative `SOURCE_REPO` is resolved against the project folder |
 
 ## The sample repository
@@ -364,13 +431,21 @@ asserts its exit status and its output.
   `build.sh` exits `0` and ends with `check: passed`; `check.sh` on the seeded violation exits
   `1` with a line that starts with `CHECK_RULE`; `set-version.sh` reads the version of the
   sample, sets an exact version, bumps the patch and the minor segment, and after each change a
-  second read gives the new value. A Stack is complete when the conformance test passes.
+  second read gives the new value. For a Stack with the optional pair, `run-local.sh` exits `0`
+  and ends with `start: passed`, the test sends its own HTTP GET to the URL of the line
+  `probe: <url> <200|any>` and gets that answer, `run-local.sh --stop` exits `0` and ends with
+  `stop: passed`, and the port is free. For a Stack with no pair, `run-local.sh` exits `2` and
+  says that the Stack has no `start`. A Stack is complete when the conformance test passes.
 - **The dispatch test,** `kit/scripts/test-dispatch.sh`, writes stub Stacks in a temp folder and
   tests the dispatch through `build.sh`, `test.sh`, `check.sh` and `set-version.sh`: the exit
   statuses, the join of the commit check and the Stack check, the bump arithmetic and the strict
   version form, the `STACK` errors,
   the key errors, the manifest errors, the selectors that reach the Stack, and the context and
-  the helpers that a Stack script gets (the total line of `stack_test_result` among them). It needs no JDK,
+  the helpers that a Stack script gets (the total line of `stack_test_result` among them). Through
+  `run-local.sh` it tests the Stack with no pair (exit `2`), the flags `--stop` and `--timeout`,
+  and with a stub Stack that has the pair, the helpers of `start` and `stop`: the time limit, a
+  service that stops before it answers, a failure line in the log, a service that already runs,
+  and a `stop` that stops only the service of its own project. It needs no JDK,
   and it names no real Stack. `MS_KIT_STACKS_DIR` moves the Stack folder for the kit tests only,
   as `MS_KIT_PROJECTS_DIR` moves the projects folder. It is not a user setting.
 - **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core

@@ -77,17 +77,13 @@ Do not use a GitHub fork: a fork of a public repository cannot be private.
 
 | Tool | Needed by |
 |---|---|
-| bash 3.2+ with `find`, `grep`, `sed`, `awk` | every script |
+| bash 3.2+ with `find`, `grep`, `sed`, `awk`, `ps` | every script |
 | git | `kit/scripts/check.sh` (the commit check, and the changed files for the check of a Stack), the `new-project` skill |
 | python3 | `hooks/standards-gate.sh` (the standards gate) |
-| JDK 21 or later | `build.sh`, `test.sh` and `check.sh` (the JDK that `TOOLCHAIN` of the Stack pins); `run-local.sh` pins JDK 21 |
+| JDK 21 or later | `build.sh`, `test.sh`, `check.sh` and `run-local.sh` (the JDK that `TOOLCHAIN` of the Stack pins) |
 | Maven | `build.sh` (also builds the check tools of the Stack), `test.sh`, `run-local.sh` |
 | [hurl](https://hurl.dev) 8.x | `kit/scripts/run-suite.sh` (the acceptance suites) |
-| lsof | `kit/scripts/run-local.sh` (the port check; skipped when absent) |
 | [Claude Code](https://claude.com/claude-code) | runs the standards gate hooks |
-
-`run-local.sh` finds the JDK with `/usr/libexec/java_home`, so it runs on macOS only today
-(`kit/README.md`).
 
 ### 3. Set the context7 key
 

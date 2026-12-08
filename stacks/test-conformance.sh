@@ -5,7 +5,9 @@
 # manifest, then makes a copy of the sample repository of the Stack in a temp folder, with a git
 # history and an origin, and a project folder for it. It then runs each operation through its
 # neutral entry point in kit/scripts/, never a script in a Stack folder, and asserts the exit
-# status and the output. One operation is one block in run_operations.
+# status and the output. One operation is one block in run_operations. For a Stack with the
+# optional pair start and stop, it starts the sample with run-local.sh, asks the probe itself
+# (one HTTP GET), and stops it; its exit stops a sample that still runs.
 #
 # Usage: bash stacks/test-conformance.sh
 # Needs git and the toolchain of each Stack (TOOLCHAIN in its manifest). The first build of a
@@ -14,10 +16,20 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd -P)"
 kit="$(cd "$here/../kit/scripts" && pwd -P)"
 tmp="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$tmp"' EXIT
+# The projects whose Service start started; the exit stops each one that still runs.
+started=""
+stop_started() {
+  local project
+  for project in $started; do
+    "$kit/run-local.sh" --project "$project" --stop > /dev/null 2>&1
+  done
+}
+trap 'stop_started; rm -rf "$tmp"' EXIT
 pass=0 fail=0
 export MS_KIT_PROJECTS_DIR="$tmp/projects"
-mkdir -p "$MS_KIT_PROJECTS_DIR"
+mkdir -p "$MS_KIT_PROJECTS_DIR" "$tmp/temp"
+# The logs of the operations are under the temp folder: keep them in the test folder.
+export TMPDIR="$tmp/temp"
 # The Stack folders of the harness, never a test folder of the caller.
 unset MS_KIT_STACKS_DIR
 
@@ -254,8 +266,64 @@ run_operations() {
   expect_last "$stack: check.sh ends with its result line" "check: passed"
   check_violation "$stack"
 
+  # start and stop, after build: start relies on the build output
+  start_stop "$stack"
+
   # version, last: it edits the copy
   version_operation "$stack"
+}
+
+# http_status <url> — prints the status line of one HTTP GET on a local URL
+# (http://127.0.0.1:<port><path>); nothing when no process answers.
+http_status() {
+  local rest="${1#http://127.0.0.1:}" port path line
+  port="${rest%%/*}"
+  path="/${rest#*/}"
+  line="$( (exec 3<>"/dev/tcp/127.0.0.1/$port" || exit 1
+    printf 'GET %s HTTP/1.0\r\nHost: 127.0.0.1:%s\r\nConnection: close\r\n\r\n' "$path" "$port" >&3
+    IFS= read -r -t 5 line <&3 && printf '%s' "$line") 2>/dev/null)"
+  printf '%s\n' "${line%$'\r'}"
+}
+
+# start_stop <stack> — for a Stack with the optional pair: start exits 0, the probe answers, stop
+# exits 0, and the port is free. For a Stack with no pair: run-local.sh exits 2 and says that
+# the Stack has no start.
+start_stop() {
+  local stack="$1" probe url want status port
+  case " $(manifest_value "$here/$stack/manifest.env" OPTIONAL_OPERATIONS) " in
+    *" start "*) ;;
+    *)
+      entry run-local.sh "$stack"
+      expect "$stack: run-local.sh for a Stack with no start exits 2" 2 \
+        "the Stack '$stack' has no start"
+      return
+      ;;
+  esac
+
+  started="$started $stack"
+  entry run-local.sh "$stack"
+  expect "$stack: run-local.sh starts the sample and exits 0" 0 "log: "
+  expect_last "$stack: run-local.sh ends with its result line" "start: passed"
+  # "probe: <url> <200|any>": the probe that answered (kit/scripts/lib/service-run.sh).
+  probe="$(printf '%s\n' "$out" | sed -n 's/^probe: //p' | tail -n 1)"
+  url="${probe% *}"
+  want="${probe##* }"
+  status="$(http_status "$url")"
+  case "$want:$status" in
+    200:"HTTP/"*" 200"|200:"HTTP/"*" 200 "*|any:HTTP/*) ok "$stack: the probe of the started sample answers" ;;
+    *) not_ok "$stack: the probe of the started sample answers" "probe '$probe'; GET gives '$status'" ;;
+  esac
+
+  entry run-local.sh "$stack" --stop
+  expect "$stack: run-local.sh --stop exits 0" 0
+  expect_last "$stack: run-local.sh --stop ends with its result line" "stop: passed"
+  port="${url#http://127.0.0.1:}"
+  port="${port%%/*}"
+  if [ -n "$port" ] && ! (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    ok "$stack: the port $port is free after stop"
+  else
+    not_ok "$stack: the port is free after stop" "a process accepts a connection on port '$port'"
+  fi
 }
 
 # read_version <stack> — runs set-version.sh with no argument; sets read_now to the version of
