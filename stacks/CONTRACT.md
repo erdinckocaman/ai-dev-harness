@@ -18,6 +18,9 @@ point.
 ```
 stacks/<stack>/
   manifest.env        the manifest: only what a script cannot say
+  README.md           what the Stack is: the service shape that it requires, its keys of
+                      service.env, its toolchain, and where each of its operations differs;
+                      the neutral documents point here; mandatory
   scripts/<op>.sh     one executable script for each operation of the Stack
   scripts/lib/        optional: the helpers that the scripts of the Stack share
   checks/             optional: the check tools of the Stack and their values (see "check")
@@ -42,7 +45,10 @@ stacks/<stack>/
 - **The folder name is the Stack name:** lowercase letters, digits and hyphens.
 - **The folder is self-contained.** No file outside the folder names the Stack, except the
   `STACK` value of a service. A Stack never points into the folder of another Stack. A Stack
-  can call the helpers of the kit (`MS_KIT_LIB_DIR`).
+  can call the helpers of the kit (`MS_KIT_LIB_DIR`), and can point to a guideline of the common
+  tree. `scripts/check-stacks.sh` checks this rule on each file that git tracks; the decision
+  records (`docs/adr/`, `projects/<name>/docs/adr/`) and the tracker folders (`.scratch/`,
+  `projects/<name>/.scratch/`) are exempt, because they record the past (see "Tests").
 - **Each file in `stacks/` that is not a folder is not a Stack.** This document is one of them.
 
 ## The operations
@@ -495,6 +501,47 @@ against a copy of it, so the sample must pass each operation: it builds, and its
   `build.sh`, and expects `check.sh` to exit `1` with a line that starts with `CHECK_RULE`. The
   seeded files must build.
 
+## Adding a Stack
+
+A new Stack is one new folder. Do the steps in this order, from the root of the harness:
+
+1. **Name the Stack.** Make the folder `stacks/<stack>/`. The name has lowercase letters, digits
+   and hyphens. Choose a name that no file of the harness holds as a word: after the steps, only
+   the folder and the `STACK` value of a service may hold it.
+2. **Write `manifest.env`** with the four keys (see "The manifest"). `CONTRACT_VERSION` is the
+   version at the top of this document. List `start stop` in `OPTIONAL_OPERATIONS` only when the
+   Stack supplies both. List each key of `service.env` that the scripts read in
+   `SERVICE_ENV_KEYS`, and each tool with its pin in `TOOLCHAIN`.
+3. **Write the scripts** in `scripts/`: `detect.sh`, `build.sh`, `test.sh`, `check.sh` and
+   `version.sh`, and `start.sh` with `stop.sh` for the optional pair. Make each one executable.
+   Each script follows the section of its operation above: the arguments, the output, the last
+   line and the exit statuses. Source `$MS_KIT_LIB_DIR/stack.sh` for the result line, the total
+   line, the pins, the changed files and the wait for a started service (see "The helpers of the
+   kit"). State the arguments and the steps of each script in its header. Write for bash 3.2,
+   with the BSD tools and the GNU tools.
+4. **Write the rules.** Put the rules of the Stack in `guidelines/*.md`, each with a rule ID that
+   no other file of the copy uses, and the tag `stack-check` or `review`. Write the routing table
+   `GUIDELINES.md`, and `gate-routes.txt` (also with no row). A route names a guideline of this
+   folder or of the common tree. Put the check tools and their values in `checks/`.
+5. **Write `README.md` and `CODEBASE-NOTES.md`** (see "The Stack folder").
+6. **Add the sample** (see "The sample repository"): `sample/repo/`, `sample/service.env`,
+   `sample/conformance.env` and `sample/violation/`.
+7. **Add the tests of the Stack** in `tests/`, for what the conformance test cannot know.
+8. **Give the CI the toolchain.** The Linux job of `.github/workflows/test.yml` runs in a
+   container that must hold the tools of `TOOLCHAIN` of each Stack, and the macOS job installs
+   them. This is the one change outside the folder, and it names tools, not the Stack.
+9. **Run the checks and the tests:**
+
+   ```bash
+   bash scripts/check-stacks.sh
+   bash standards/check-routes.sh
+   bash stacks/test-conformance.sh
+   for test in stacks/<stack>/tests/test-*.sh; do bash "$test"; done
+   ```
+
+   The Stack is complete when the conformance test passes. A service names the Stack with
+   `STACK=<stack>` in its `service.env`; `new-project` writes it.
+
 ## Tests
 
 No test calls a script in a Stack folder directly. Each test runs a neutral entry point and
@@ -503,7 +550,7 @@ asserts its exit status and its output.
 - **The conformance test,** `stacks/test-conformance.sh`, finds each Stack by its folder and
   names no Stack. For each Stack it checks the manifest: the four keys and no other, the optional
   operations match the scripts that exist, and `CONTRACT_VERSION` is the version of the core.
-  It checks that `CODEBASE-NOTES.md` exists.
+  It checks that `README.md` and `CODEBASE-NOTES.md` exist.
   It then copies the sample repository into a temp folder, commits it, pushes it to a bare
   origin, and writes a project folder for it. Through the entry points it asserts: `detect`
   (a dry run of `new-project` with `--stack`) accepts the copy, gives a value line for each key
@@ -543,6 +590,12 @@ asserts its exit status and its output.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
   the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`.
+- **The Stack folder check,** `scripts/check-stacks.sh`, fails when a file that git tracks
+  outside the folder of a Stack holds the name of the Stack as a whole word, also a file of
+  another Stack. The decision records (`docs/adr/`, `projects/<name>/docs/adr/`) and the
+  tracker folders (`.scratch/`, `projects/<name>/.scratch/`) are exempt. The `STACK` value of a
+  service (`STACK=<stack>`) is permitted anywhere. Its test, `scripts/test-check-stacks.sh`,
+  builds harness trees with fixture Stacks and asserts the findings.
 - **The gate test,** `hooks/test-standards-gate.sh`, writes fixture Stacks and tests the routes
   of an edit: the common routes plus the routes of the Stack of each service that holds the
   path, and the block of each edit of a service with no valid `STACK` or whose Stack has no
@@ -557,6 +610,8 @@ root of the harness:
 bash kit/scripts/test-dispatch.sh
 bash kit/scripts/test-check.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
+bash hooks/test-standards-gate.sh
+bash scripts/test-check-stacks.sh
 bash stacks/test-conformance.sh
 for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 ```

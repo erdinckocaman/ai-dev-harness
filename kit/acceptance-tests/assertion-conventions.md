@@ -22,7 +22,7 @@ header "Content-Type" contains "json"
 ```
 
 `contains "json"` (not `"application/json"`) is deliberate: it matches both
-`application/json` and the `application/problem+json` that Spring's `ProblemDetail` emits, so
+`application/json` and the `application/problem+json` of a problem detail (RFC 9457), so
 success and error entries share one line.
 
 ### Naming, which hurl does not have

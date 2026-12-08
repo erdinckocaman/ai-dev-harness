@@ -1,6 +1,11 @@
 # The standards gate keeps to path-certain rules
 
 > **Status: Accepted.** (2026-10-08)
+>
+> **Note (2026-12-08):** ADR-0007 replaces the one route file. An edit gets the common routes,
+> `standards/gate-routes.txt`, plus the routes of the Stack of its service,
+> `stacks/<stack>/gate-routes.txt`. A guideline path in a route file starts at the harness
+> root. The decision holds for both files.
 
 The standards gate (`hooks/standards-gate.sh`) blocks an edit under a registered source
 repository until the session has read the guideline files that the edit routes to. A source

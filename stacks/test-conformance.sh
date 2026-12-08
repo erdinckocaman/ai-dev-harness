@@ -189,15 +189,21 @@ check_manifest() {
   fi
 }
 
-# check_notes <stack> — the Stack has its codebase map notes, which the neutral procedure
-# kit/regenerating-codebase.md reads.
-check_notes() {
-  local stack="$1" file="$here/$1/CODEBASE-NOTES.md"
+# check_document <stack> <file> <what> — the Stack has the document, and it is not empty.
+check_document() {
+  local file="$here/$1/$2"
   if [ -s "$file" ]; then
-    ok "$stack: the codebase map notes exist"
+    ok "$1: $3 exists"
   else
-    not_ok "$stack: the codebase map notes exist" "no $file, or it is empty"
+    not_ok "$1: $3 exists" "no $file, or it is empty"
   fi
+}
+
+# check_documents <stack> — the Stack has its README.md, which the neutral documents point to,
+# and its codebase map notes, which the neutral procedure kit/regenerating-codebase.md reads.
+check_documents() {
+  check_document "$1" README.md "the README of the Stack"
+  check_document "$1" CODEBASE-NOTES.md "the codebase map notes"
 }
 
 # --- The sample repository --------------------------------------------------------------------
@@ -452,7 +458,7 @@ for dir in "$here"/*/; do
   stacks=$((stacks + 1))
   echo "== $stack"
   check_manifest "$stack"
-  check_notes "$stack"
+  check_documents "$stack"
   sample_copy "$stack" || continue
   run_operations "$stack"
 done

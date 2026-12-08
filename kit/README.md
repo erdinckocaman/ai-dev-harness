@@ -1,7 +1,11 @@
-# The kit — agent-first scripts for Spring Boot microservices
+# The kit — agent-first scripts for services of more than one Stack
 
-A small set of shell scripts and conventions for working on several Spring Boot microservices
-that share one shape, together with an AI coding agent (Claude Code, Codex, opencode, …).
+A small set of shell scripts and conventions for working on several services, together with an
+AI coding agent (Claude Code, Codex, opencode, …). Each service is of one Stack, the kind of
+service that the harness can build, test and check. The Stacks are the folders in
+[`../stacks/`](../stacks/). The scripts read `STACK` in the `service.env` of the service and
+call the operation of that Stack ([`../stacks/CONTRACT.md`](../stacks/CONTRACT.md)). They name
+no build tool.
 
 The kit is one part of the ai-dev-harness **workspace**, next to `standards/`, `hooks/` and
 `projects/`. It does not live in any service repository. The service repositories stay exactly
@@ -17,17 +21,17 @@ as the team keeps them.
    ([ADR-0002](../docs/adr/0002-one-kit-not-a-copied-template.md)).
 3. **Scripts that do not lie.** Each script exists because a plain command reported success
    when something was wrong:
-   - `run-local.sh` — a started process is not a started service, and with
-     `spring-boot-devtools` Maven prints `BUILD SUCCESS` even when the Spring context fails to
-     start. The script returns only when the health probe of the service answers, and exits `1`
-     when the service fails or does not answer in time. `--stop` stops the whole process group
-     of the launch, and never a process that the script did not start.
+   - `run-local.sh` — a started process is not a started service, and a build tool can print
+     a success even when the application fails to start. The script returns only when the
+     health probe of the service answers, and exits `1` when the service fails or does not
+     answer in time. `--stop` stops the whole process group of the launch, and never a
+     process that the script did not start.
    - `test.sh` — a test tool can pass when no test ran, for example on a selector with no
      match, and can print wrong counts. The script ends with one total line (tests, failures,
      errors, skipped) from the reports of the run, and fails when zero tests ran.
-   - `set-version.sh` — sets one version in each file of the service that holds it (for a
-     Maven service, each `pom.xml` and the Helm `appVersion`). The Stack of the service
-     checks that no stale reference is left, and a second read must give the new version.
+   - `set-version.sh` — sets one version in each file of the service that holds it (the
+     README of the Stack names the files). The Stack of the service checks that no stale
+     reference is left, and a second read must give the new version.
    - `run-suite.sh` — runs [hurl](https://hurl.dev) acceptance suites with **gates**: a block
      for an endpoint that the target has not shipped yet is skipped by version; a block that
      needs a special arrangement of the target runs only when you declare it.
@@ -89,11 +93,15 @@ The variables use the prefix `MS_KIT_` (microservice kit).
 
 ## Requirements and limits
 
-- bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `ps`; Maven; [hurl](https://hurl.dev)
-  8.x for the acceptance suites.
-- The scripts assume a multi-module Maven reactor with one `*-container` module that starts the
-  application, an optional Helm chart, and strict `MAJOR.MINOR.PATCH` versions. A service that
-  does not fit records the gap in its own `AGENTS.md`; extend a script when real work needs it.
+- bash 3.2+ (stock macOS), `find`, `grep`, `sed`, `awk`, `ps`, git; the toolchain of the
+  Stack of each service (`TOOLCHAIN` in `../stacks/<stack>/manifest.env`);
+  [hurl](https://hurl.dev) 8.x for the acceptance suites.
+- The scripts run on Linux and macOS, with the GNU tools or the BSD tools. Windows is not
+  supported.
+- Each Stack requires one service shape: the README of the Stack,
+  `../stacks/<stack>/README.md`, states it. A service that does not fit records the gap in its
+  own `AGENTS.md` ("Known limits"); extend a script of the Stack when real work needs it. A
+  service of another kind needs another Stack (`../stacks/CONTRACT.md`, "Adding a Stack").
 
 ## License
 

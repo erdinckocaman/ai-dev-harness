@@ -1,6 +1,10 @@
 # The skill catalog is mirrored by symlink
 
 > **Status: Accepted.** (2026-10-08)
+>
+> **Note (2026-12-08):** The kit is no longer macOS-only: it runs on Linux and macOS
+> (ADR-0007). Windows is still not supported, so the limit in the last consequence stays
+> declared.
 
 More than one agent tool must see the skills of this workspace. Claude Code reads
 `.claude/skills/`. Other agent tools discover skills at `.agents/skills/`. The skill format is

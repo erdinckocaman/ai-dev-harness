@@ -1,6 +1,12 @@
 # Build checks run from the harness
 
 > **Status: Accepted.** (2026-10-08)
+>
+> **Note (2026-12-08):** ADR-0007 supersedes the tool names of this ADR. The checks of a Stack,
+> their tools and their values live in its folder, `stacks/<stack>/`; the commit check of the
+> harness core keeps its values in `standards/checks/`. `check.sh` runs the commit check, then
+> the check of the Stack of the service. The decision holds: the checks run from the harness,
+> with no change to the build of the service.
 
 Mechanical rules are checked by a tool, not by an LLM review: format, line length, the copyright
 header, layering, conflict markers. A tool gives the same result every time. An LLM review does

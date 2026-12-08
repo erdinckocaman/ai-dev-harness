@@ -29,4 +29,5 @@ The full rules are in `../../kit/WORKFLOW.md`.
 
 ## Known limits
 
-None yet. Record here where this service does not fit the kit's assumptions.
+None yet. Record here where this service does not fit the shape that its Stack requires
+(`../../stacks/<stack>/README.md`).

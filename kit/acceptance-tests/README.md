@@ -32,7 +32,7 @@ prefix. Constants that are the same on every target live in `common.env`.
 Through the gated runner (see "Gating"), from the kit folder:
 
 ```bash
-scripts/run-suite.sh --project <name> --env local --app-version <pom version>
+scripts/run-suite.sh --project <name> --env local --app-version <version>
 ```
 
 `--env <name>` picks `environments/<name>.env` (default `local`); `--suite <name>` (repeatable)
@@ -164,10 +164,9 @@ Since the forwarded flags come last and hurl's last `--variable` wins, `-- --var
 ### The one thing that can lie to you
 
 Nothing verifies that the version you pass is the version the target actually runs. A service
-that keeps `management.endpoints.enabled-by-default: false` and opens only `health` and
-`metrics` exposes no build version to read. A stale
+that exposes no endpoint with its build version gives the script no version to read. A stale
 `--app-version` skips blocks that would have passed and reports green. The defence is the
-script's noisy per-run summary; the real fix is enabling `/actuator/info` + build-info in a
+script's noisy per-run summary; the real fix is an endpoint with the build version in a
 service and having the script read the version off the target, which is deliberately deferred.
 `--precondition` is unverifiable in the same way, but errs in the safe direction: it is opt-in,
 so forgetting it skips a block rather than inventing a pass.

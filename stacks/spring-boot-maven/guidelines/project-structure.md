@@ -52,8 +52,8 @@ forms.
 ## Build
 
 - **STRUCT-6** `review` — A service is a multi-module Maven reactor with one `*-container` module
-  that starts the application: the shape that the kit scripts assume (`kit/README.md`,
-  "Requirements and limits"). A service that does not fit records the gap in an ADR.
+  that starts the application: the shape that the scripts of this Stack assume (`../README.md`,
+  "The service shape"). A service that does not fit records the gap in an ADR.
 - **STRUCT-7** `review` — Let the Spring Boot parent or BOM manage dependency versions. Do not
   give a version to a managed dependency. Put every other version in `<properties>`.
 - **STRUCT-8** `review` — A dependency that only tests use has `test` scope.

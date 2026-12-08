@@ -7,8 +7,9 @@
 #   Stack states, and no other tool of a Stack. An operation that needs a tool outside
 #   TOOLCHAIN then fails this job. Keep the image in step with TOOLCHAIN.
 #
-# Every test step runs, also after a failed one, so one run reports every failing script; one
-# failure fails the job.
+# The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders
+# and the routes. Every test step runs, also after a failed one, so one run reports every
+# failing script; one failure fails the job.
 name: test
 
 on:
@@ -40,6 +41,19 @@ jobs:
       - name: Skill catalog
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-check-skills.sh
+
+      - name: Stack folders
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-check-stacks.sh
+
+      - name: Data checks
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          /bin/bash scripts/check-skills.sh || status=1
+          /bin/bash scripts/check-stacks.sh || status=1
+          /bin/bash standards/check-routes.sh || status=1
+          exit "$status"
 
       - name: Gate routes
         if: ${{ !cancelled() }}
@@ -101,6 +115,19 @@ jobs:
       - name: Skill catalog
         if: ${{ !cancelled() }}
         run: bash scripts/test-check-skills.sh
+
+      - name: Stack folders
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-stacks.sh
+
+      - name: Data checks
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          bash scripts/check-skills.sh || status=1
+          bash scripts/check-stacks.sh || status=1
+          bash standards/check-routes.sh || status=1
+          exit "$status"
 
       - name: Gate routes
         if: ${{ !cancelled() }}
