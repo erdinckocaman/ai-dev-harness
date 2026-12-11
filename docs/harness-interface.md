@@ -40,9 +40,14 @@ in `kit/scripts/lib/service-env.sh`.
 - **A reader that finds no file, or a file of another form, has no Harness version.** It never
   guesses a number.
 - **No script of the kit and no hook reads the file at run time.** The file is a statement for a
-  caller. Only the interface check reads it.
+  caller. Three scripts of the harness read it: the interface check (`scripts/check-interface.sh`)
+  and the release check (`scripts/check-release.sh`) read the file of the tree, and the update
+  script (`scripts/update-from-starter.sh`) reads the file of the starter at a from-release that
+  is a commit, in its clone of the starter.
 - **A record of another kind never goes into the version file.** It gets a file of its own. For
-  example, the record of the starter release of a copy does not go into `HARNESS_VERSION`.
+  example, the release record `STARTER_RELEASE` names the starter release of a copy
+  (`docs/updating-from-the-starter.md`). It is not in the closed list, and no unattended caller
+  reads it.
 
 ## The Harness version and the contract version
 
@@ -284,7 +289,8 @@ review: skipped
   `HARNESS_VERSION`, changes the line of the pair in "The version of this tree", adds a row to
   the table of the Harness versions with the value of the column "Accepts the spec folders of the
   version before" and what changed, and changes each part of this document that changed. Then run
-  the interface check.
+  the interface check. In the starter, that change is the first release of the new Harness version
+  (`docs/releasing-the-starter.md`, "A raise of the Harness version").
 
 ## The interface check
 
