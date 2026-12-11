@@ -16,16 +16,22 @@
 #     "## Result", or has a Result section that does not name a common field or a field of its
 #     row;
 #   - the document has no list of the common fields of a result block;
-#   - a skill of the catalog has a Result section and is not in the table.
-# The check reads the table and the common fields from the document, and the contract version
-# from the core: it holds no copy of the table, of a field name or of a version. Exit 0 prints "check-interface: OK";
-# exit 2 is a usage error.
+#   - a skill of the catalog has a Result section and is not in the table;
+#   - the document has no table of the Harness versions, or the table has no column "Accepts the
+#     spec folders of the version before", has a row with a Harness version that is not a
+#     positive whole number, or has a value of that column outside the value set: "yes" or "no"
+#     for a version after 1, and "—" (the em dash, U+2014) for version 1.
+# The check reads the two tables and the common fields from the document, and the contract
+# version from the core: it holds no copy of a table, of a field name or of a version. Of the
+# column of the spec folders, it holds only the value set. lib/harness-versions.sh reads the
+# table of the Harness versions. Exit 0 prints "check-interface: OK"; exit 2 is a usage error.
 set -u
 
 usage() { echo "usage: $0 [harness root]" >&2; exit 2; }
 [ $# -le 1 ] || usage
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 [ -d "$root" ] || usage
+. "$(dirname "$0")/lib/harness-versions.sh" || exit 2
 cd "$root" || exit 2
 # The bracket expressions below list their characters; C makes the tools read bytes.
 LC_ALL=C
@@ -83,6 +89,43 @@ else
       bad "$doc states contract version $doc_contract, and the harness core implements contract" \
         "version $contract (MS_KIT_CONTRACT_VERSION in $core)"
   fi
+fi
+
+# The table of the Harness versions: the Harness version of each row, and its value in the column
+# of the spec folders of the version before. The tools compare bytes, so a hyphen and an en dash
+# are not the em dash.
+if [ -f "$doc" ]; then
+  versions="$(harness_versions "$doc")"
+  case $? in
+    3) bad "$doc has no table of the Harness versions (a header row with the first cell" \
+      "'Harness version')" ;;
+    4) bad "the table of the Harness versions in $doc has no column '$HARNESS_VERSIONS_COLUMN'" ;;
+  esac
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    row_version="${row%%|*}"
+    row_value="${row#*|}"
+    case "$row_version" in
+      '' | 0* | *[!0123456789]*)
+        bad "the table of the Harness versions in $doc has a row with the Harness version" \
+          "'$row_version': a Harness version is a positive whole number in decimal digits, with" \
+          "no leading zero"
+        continue ;;
+    esac
+    states="the table of the Harness versions in $doc states '$row_value' for Harness version"
+    states="$states $row_version in the column '$HARNESS_VERSIONS_COLUMN'"
+    if [ "$row_version" = 1 ]; then
+      [ "$row_value" = '—' ] || bad "$states: the value for version 1 is '—' (the em dash)," \
+        "because version 1 has no version before"
+    else
+      case "$row_value" in
+        yes | no) ;;
+        *) bad "$states: the value for a version after 1 is 'yes' or 'no'" ;;
+      esac
+    fi
+  done <<ROWS
+$versions
+ROWS
 fi
 
 # table_rows: one line "<skill> <field>..." for each row of the table of the callable skills in
