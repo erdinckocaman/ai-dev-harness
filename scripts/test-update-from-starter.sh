@@ -226,12 +226,12 @@ OUTSIDE="$SANDBOX/outside"
 put "$OUTSIDE/docs/guide.md" 'the owner guide\n'
 put "$OUTSIDE/typed-target.txt" 'outside text\n'
 
-# make_copy <dir> <revision> - a copy as "Use this template" makes it: the tree of the revision,
-# with one first commit and no history of the starter. It gets a project folder and a file of
-# the owner, which the starter does not have.
+# make_copy <dir> <revision> [<starter>] - a copy as "Use this template" makes it: the tree of
+# the revision of the starter (default: $STARTER), with one first commit and no history of the
+# starter. It gets a project folder and a file of the owner, which the starter does not have.
 make_copy() {
   rm -rf "$1" && mkdir -p "$1"
-  git -C "$STARTER" archive "$2" | tar -x -C "$1"
+  git -C "${3:-$STARTER}" archive "$2" | tar -x -C "$1"
   git_q -C "$1" init -q
   commit "$1" "Initial commit"
   put "$1/projects/billing/AGENTS.md" '# billing\n'
@@ -710,6 +710,111 @@ if git -C "$COPY" status --porcelain | grep -q 'projects/\|own-notes'; then
 else
   report ok "git sees no change of the project folder and of the notes"
 fi
+
+# --- A folder that the target makes a file, and a file that it makes a folder -------------------
+
+# The release v1.4 of a clone of the starter changes the type of paths that v1.3 adds: each
+# folder fold* becomes a file or a symlink, the file file-dir.txt becomes a folder, and the
+# symlink link-dir to the folder linked/ becomes a folder with the file that linked/ holds.
+TYPED="$SANDBOX/starter-typed"
+git_q clone -q "$STARTER" "$TYPED"
+git_q -C "$TYPED" checkout -q v1.2
+put "$TYPED/fold/a.md" 'a\n'
+put "$TYPED/fold/sub/b.md" 'b\n'
+put "$TYPED/fold-draft/a.md" 'a\n'
+put "$TYPED/fold-extra/a.md" 'a\n'
+put "$TYPED/fold-link/a.md" 'a\n'
+put "$TYPED/fold-owned/a.md" 'a\n'
+put "$TYPED/fold-owned/b.md" 'b\n'
+put "$TYPED/file-dir.txt" 'a file\n'
+put "$TYPED/linked/inner.md" 'inner\n'
+ln -s linked "$TYPED/link-dir"
+put "$TYPED/STARTER_RELEASE" 'v1.3\n'
+notes "$TYPED" v1.3 accepted
+commit "$TYPED" "v1.3: paths that v1.4 gives another type" && git_q -C "$TYPED" tag v1.3
+for f in fold fold-draft fold-extra fold-owned; do
+  rm -r "${TYPED:?}/$f" && put "$TYPED/$f" 'now a file\n'
+done
+rm -r "$TYPED/fold-link" && ln -s README.md "$TYPED/fold-link"
+rm "$TYPED/file-dir.txt" && put "$TYPED/file-dir.txt/inner.md" 'inner\n'
+rm "$TYPED/link-dir" && put "$TYPED/link-dir/inner.md" 'inner\n'
+put "$TYPED/STARTER_RELEASE" 'v1.4\n'
+notes "$TYPED" v1.4 accepted
+commit "$TYPED" "v1.4: each path of v1.3 gets another type" && git_q -C "$TYPED" tag v1.4
+
+# A copy that changed nothing below a folder takes the target: the file or the symlink in the
+# place of the folder, and each path below the folder goes. A symlink of the copy that the
+# target makes a folder is removed, and is not followed.
+COPY="$SANDBOX/copy-typed"
+make_copy "$COPY" v1.3 "$TYPED"
+linked_before="$(snapshot "$COPY/linked")"
+run_update --starter "$TYPED" --copy "$COPY" --to v1.4
+expect_rc 0 "a copy that did not change the paths of another type: exit 0"
+expect_same "release v1.4 accepted
+taken STARTER_RELEASE
+added docs/releases/v1.4.md
+removed file-dir.txt
+added file-dir.txt/inner.md
+added fold
+added fold-draft
+removed fold-draft/a.md
+added fold-extra
+removed fold-extra/a.md
+added fold-link
+removed fold-link/a.md
+added fold-owned
+removed fold-owned/a.md
+removed fold-owned/b.md
+removed fold/a.md
+removed fold/sub/b.md
+removed link-dir
+added link-dir/inner.md
+update: from v1.3 to v1.4: added 8, taken 1, removed 9, merged 0, conflict 0, skipped 0" "$out" \
+  "a copy that did not change the paths of another type: one line for each path"
+make_copy "$SANDBOX/ref-v1.4" v1.4 "$TYPED"
+expect_same "$(snapshot "$SANDBOX/ref-v1.4")" "$(snapshot "$COPY")" \
+  "a copy that did not change the paths of another type: the tree equals the target"
+expect_text "$COPY/fold" 'now a file\n' \
+  "a folder that the target made a file is the file of the target"
+expect_link "$COPY/fold-link" README.md "a folder that the target made a symlink is the symlink"
+expect_text "$COPY/link-dir/inner.md" 'inner\n' \
+  "a symlink to a folder that the target made a folder is a folder with the file of the target"
+expect_same "$linked_before" "$(snapshot "$COPY/linked")" \
+  "the folder that the removed symlink pointed to does not change"
+
+# A copy that changed a path below the folder, added a file below it, or has an untracked file
+# below it keeps its folder as it is: one conflict line for the folder, and nothing below it
+# changes.
+COPY="$SANDBOX/copy-typed-owner"
+make_copy "$COPY" v1.3 "$TYPED"
+put "$COPY/fold-owned/a.md" 'a, changed by the owner\n'
+put "$COPY/fold-extra/mine.md" 'a file of the owner\n'
+commit "$COPY" "The changes of the owner"
+put "$COPY/fold-draft/draft.md" 'a draft of the owner\n'
+# owner_folders: the snapshot of each folder that the owner changed below.
+owner_folders() { for f in fold-draft fold-extra fold-owned; do snapshot "$COPY/$f"; done; }
+folders_before="$(owner_folders)"
+run_update --starter "$TYPED" --copy "$COPY" --to v1.4
+expect_rc 1 "a folder that the target made a file, and the copy changed below it: exit 1"
+expect_same "release v1.4 accepted
+taken STARTER_RELEASE
+added docs/releases/v1.4.md
+removed file-dir.txt
+added file-dir.txt/inner.md
+added fold
+conflict fold-draft type
+conflict fold-extra type
+added fold-link
+removed fold-link/a.md
+conflict fold-owned type
+removed fold/a.md
+removed fold/sub/b.md
+removed link-dir
+added link-dir/inner.md
+update: from v1.3 to v1.4: added 5, taken 1, removed 5, merged 0, conflict 3, skipped 0" "$out" \
+  "a folder that the target made a file, and the copy changed below it: one conflict line for it"
+expect_same "$folders_before" "$(owner_folders)" \
+  "a folder that the copy changed below stays as it is"
 
 # --- The content as git compares it -------------------------------------------------------------
 

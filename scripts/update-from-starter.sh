@@ -57,6 +57,10 @@
 #   - each side changed a text file: a three-way merge with git merge-file (merged, or a
 #     conflict with the markers in diff3 form, labels "copy", "starter <from>", "starter <to>");
 #   - each other change of both sides is a conflict, and the copy keeps its file as it is;
+#   - a folder of the base that the target makes a file or a symlink: the copy takes the target
+#     when it holds the folder of the base as a whole (each path below it equal to the base, and
+#     no other file or folder below it, also none that git ignores), and each path below the
+#     folder is removed; else it is a conflict, and nothing below the folder changes;
 #   - a folder that the copy removed as a whole, and that is a folder in the base, stays removed:
 #     nothing is written below it, and the report names the highest such folder once.
 # The executable bit follows the same three-way rule as the content. A symlink is compared by
@@ -81,7 +85,9 @@
 #   symlink            each side changed the target of a symlink
 #   type               the path is not of one kind on the three sides (a file, a symlink, a
 #                      folder), the copy has a file or a symlink in the place of a folder of the
-#                      path (the line names that path), or the path is a submodule
+#                      path (the line names that path), the copy changed below a folder that
+#                      the target makes a file or a symlink (the line names the folder), or the
+#                      path is a submodule
 #   both-added         the base does not have the path, and each side added it with another
 #                      content
 #   removed-in-target  the target removed a path that the copy changed
@@ -233,6 +239,7 @@ mkdir "$tmp/blob" || could_not_run "cannot make a temporary folder"
 
 nl='
 '
+tab="$(printf '\t')"
 
 # --- The releases in the range ------------------------------------------------------------------
 
@@ -389,10 +396,12 @@ fetch() {
 
 # walk <path> - reads the folders of the path in the copy, from the root down. Sets gone to the
 # highest folder that the copy does not have and that is a folder in the base, or blocked to the
-# first folder that the copy has as a file or a symlink, and that this update does not remove.
+# first folder that the copy has as a file or a symlink, and that this update does not remove,
+# or replaced to the first folder that the copy has as a file or a symlink that this update
+# removes: the copy then has no entry of the path.
 walk() {
   local rest="$1" d=""
-  gone="" blocked=""
+  gone="" blocked="" replaced=""
   while :; do
     case "$rest" in */*) ;; *) return 0 ;; esac
     d="${d:+$d/}${rest%%/*}"
@@ -400,7 +409,7 @@ walk() {
     if [ -d "$copy/$d" ] && [ ! -L "$copy/$d" ]; then
       continue
     elif [ -e "$copy/$d" ] || [ -L "$copy/$d" ]; then
-      case "$removing" in *"$nl$d$nl"*) return 0 ;; esac
+      case "$removing" in *"$nl$d$nl"*) replaced="$d"; return 0 ;; esac
       blocked="$d"
       return 0
     else
@@ -435,6 +444,39 @@ copy_state() {
   fi
 }
 
+# under <set> <path>: true when a folder of the path is a line of the set.
+under() {
+  local d="$2"
+  while case "$d" in */*) true ;; *) false ;; esac; do
+    d="${d%/*}"
+    case "$1" in *"$nl$d$nl"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# holds_base_folder <folder>: true when the copy holds the folder of the base as a whole: each
+# file, symlink and folder that git tracks below it in the base, with the same entry, and no
+# other path below it, also none that git ignores. The update can then replace the folder, and
+# no file of the owner goes.
+holds_base_folder() {
+  local folder="$1" entry sub n=0 found
+  git -C "$starter" ls-tree -r -t -z "$base:$folder" > "$tmp/held" ||
+    could_not_run "git ls-tree failed for the folder '$folder' of '$from'"
+  while IFS= read -r -d '' entry; do
+    sub="$folder/${entry#*"$tab"}"
+    n=$((n + 1))
+    set -- ${entry%%"$tab"*}
+    case "$2" in
+      tree) [ -d "$copy/$sub" ] && [ ! -L "$copy/$sub" ] || return 1 ;;
+      blob) copy_state "$sub"; [ "$cstate" = "$1 $3" ] || return 1 ;;
+      *) return 1 ;;
+    esac
+  done < "$tmp/held"
+  find "$copy/$folder" -mindepth 1 -print0 > "$tmp/found" 2> /dev/null || return 1
+  found="$(($(tr -cd '\000' < "$tmp/found" | wc -c)))"
+  [ "$found" -eq "$n" ]
+}
+
 # clash <kind> - the path is a conflict of this kind, and the copy file stays as it is.
 clash() { conflict=$((conflict + 1)); line "conflict $path $1"; }
 
@@ -464,6 +506,7 @@ kind_of() {
 
 skipped_folders="$nl"
 blocked_folders="$nl"
+kept_folders="$nl"   # each folder of the base that the copy keeps in the place of a file
 n_merge=0
 
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
@@ -478,6 +521,8 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   [ "$mb" = 000000 ] || B="$mb $ob"
   [ "$mt" = 000000 ] || T="$mt $ot"
 
+  # A folder that the copy keeps in the place of a file of the target: its line is given.
+  under "$kept_folders" "$path" && continue
   walk "$path"
   if [ -n "$gone" ]; then
     # A folder that the copy removed as a whole stays removed: one line for the folder.
@@ -496,12 +541,29 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
     continue
   fi
 
-  copy_state "$path"
+  if [ -n "$replaced" ]; then cstate=-; else copy_state "$path"; fi
   [ "$cstate" = "$T" ] && continue
   # A folder in the place of a file that the target removed: the copy has no file there, as the
   # target. The files in the folder are paths of their own.
   [ "$cstate" = folder ] && [ "$T" = - ] && continue
   case "$mb $mt" in *160000*) clash type; continue ;; esac
+  # A folder of the base that the target makes a file or a symlink. A copy that holds the folder
+  # of the base as a whole takes the target, and each path below the folder is removed as a path
+  # of its own. Else the copy keeps its folder as it is, and nothing below it changes.
+  if [ "$cstate" = folder ] && [ "$B" = - ]; then
+    case "$base_folders" in
+      *"$nl$path$nl"*)
+        if holds_base_folder "$path"; then
+          fetch "$ot"
+          write_later "$mt" "$tmp/blob/$ot"
+          added=$((added + 1)); line "added $path"
+        else
+          kept_folders="$kept_folders$path$nl"
+          clash type
+        fi
+        continue ;;
+    esac
+  fi
   if [ "$cstate" = "$B" ]; then
     if [ "$T" = - ]; then
       rm_path[n_rm]="$path"; n_rm=$((n_rm + 1))

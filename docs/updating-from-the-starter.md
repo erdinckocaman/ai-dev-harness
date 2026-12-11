@@ -70,6 +70,10 @@ target. For each such path:
   `projects/<name>/`, your tickets in `.scratch/`, and your own files and skills.
 - **A folder that you removed stays removed,** for example a Stack that no service of your copy
   uses.
+- **A folder that the starter makes a file** (or a symlink) becomes that file when your folder
+  equals the folder of the starter as a whole. When you changed a file below it, or your folder
+  holds a file that the starter's folder does not (also an ignored file), it is a `conflict` of
+  the kind `type`, and your folder stays as it is.
 - **A new file of the starter arrives,** for example a new skill with its link. A file that the
   starter removed goes, when you did not change it.
 - **The executable bit follows the same rule as the content.** A symlink arrives as a symlink.
@@ -253,7 +257,5 @@ URL.
 
 ## Known limits
 
-- A folder of the starter that a release makes a file gives `conflict <path> type`, also in a copy
-  that did not change the folder. Take the target side: remove the folder, and write the file.
 - A release record with a CRLF line end (a checkout with `core.autocrlf`) has another form, and
   stops the update with exit 2.
