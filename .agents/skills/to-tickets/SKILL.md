@@ -1,6 +1,7 @@
 ---
 name: to-tickets
 description: Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published as one markdown file per ticket in the local issue tracker.
+argument-hint: "<spec file>"
 disable-model-invocation: true
 ---
 
@@ -10,11 +11,15 @@ Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet ver
 
 The issue tracker and the triage labels of this workspace are in `docs/agents/issue-tracker.md` and `docs/agents/triage-labels.md`. Read them before you publish.
 
+## Arguments
+
+`/to-tickets <spec file>`. The spec file is the path of a `spec.md`, from the root of the harness. With no argument, break the spec, the plan or the discussion of the conversation.
+
 ## Process
 
 ### 1. Gather context
 
-Work from whatever is already in the conversation context. If the user passes a reference (a spec path or a ticket number) as an argument, read the file in full, its `## Comments` included.
+Work from whatever is already in the conversation context. Read the spec file of the argument in full, its `## Comments` included.
 
 ### 2. Explore the codebase (optional)
 
@@ -78,3 +83,21 @@ Blocked by: <the numbers of the tickets that gate this one, or None>
 </local-ticket-template>
 
 Avoid specific file paths or code snippets: they go stale fast. Exception: if a prototype produced a snippet that encodes a decision more precisely than prose can (state machine, reducer, schema, type shape), inline it and note briefly that it came from a prototype. Trim to the decision-rich parts, not a working demo, just the important bits.
+
+## Result
+
+End the last message of the skill with the result block. Give it in each case: at a terminal too, and also when you stop before the end of the skill. When you ask the user a question and wait for the answer, the skill has not ended: give the result block at the end of the skill.
+
+```text
+result: to-tickets
+outcome: <done or stopped>
+reason: <one line; empty when the outcome is done>
+spec: <the path of the spec file>
+tickets: <the path of each ticket file that you wrote, in the order of the numbers>
+```
+
+- The result block is the last lines of the message: one `name: value` line for each field, in the order of the template, with no other line between them. The last line of the message is the line of the last field, so put no code fence around the block. Each field is present, also with an empty value: then the line is the name and the colon.
+- `result` is the name of the skill. `outcome` is `done` or `stopped`: `done` when you published the approved tickets, `stopped` when you did not reach the end of the skill. `reason` is one line that says why you stopped. It is empty when the outcome is `done`.
+- `spec` is the path of the spec file of the argument or of the conversation. It is empty when you broke a plan or a discussion with no spec file.
+- `tickets` lists the path of each ticket file that you wrote, in the order of the numbers. It is empty when you wrote none.
+- A path starts at the root of the harness and has no whitespace, for example `projects/orders/.scratch/refunds/issues/01-schema.md`. A list separates its items with one space.
