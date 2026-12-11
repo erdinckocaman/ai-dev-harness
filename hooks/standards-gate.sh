@@ -34,7 +34,7 @@
 #                  git that fails, and no git on PATH give no worktree: the gate
 #                  still guards the path itself, as before, with no error
 #                  message.
-#                  registered_repos holds the one list of the guarded paths.
+#                  guarded_paths holds the one list of the guarded paths.
 #   Routes         The common routes, standards/gate-routes.txt, plus the routes
 #                  of the Stack of each Service whose guarded path holds the
 #                  edited path: stacks/<stack>/gate-routes.txt, where <stack> is
@@ -231,13 +231,14 @@ reads_file_for() {
 }
 
 # The guarded paths, in one place. One line per form of each guarded path:
-# <project><TAB><path><TAB><origin><TAB><of>. The guarded repositories are the SOURCE_REPO of
-# each project (origin SOURCE_REPO) and the path of the override (origin HARNESS_SOURCE_REPO),
-# with the project that it names; <of> is '-' for them. Each git worktree of a guarded
-# repository gets the project and the origin of that repository, and <of> is the path of the
+# <project><TAB><path><TAB><origin><TAB><worktree_of>. The guarded repositories are the
+# SOURCE_REPO of each project (origin SOURCE_REPO) and the path of the override (origin
+# HARNESS_SOURCE_REPO), with the project that it names; <worktree_of> is '-' for them. Each
+# path in a git worktree gets the project and the origin of its guarded repository, and
+# <worktree_of> is the path of the
 # repository. The override only adds lines: it removes none. The function runs in a subshell:
 # repo_forms changes the working directory.
-registered_repos() (
+guarded_paths() (
   local env dir name repo
   for env in "$PROJECTS"/*/service.env; do
     [ -f "$env" ] || continue
@@ -256,20 +257,20 @@ registered_repos() (
   fi
 )
 
-# repo_forms <project> <path> <origin> [<of>]: the lines of one guarded path. Both the path
+# repo_forms <project> <path> <origin> [<worktree_of>]: the lines of one guarded path. Both the path
 # as written (normalized) and its physical form are listed, so an edit through a symlink and
 # an edit to the real path both match. A path that is not a folder, or that cd cannot enter,
-# is listed as written. <of> is '-' when it is not given. The forms come from cd and $PWD,
+# is listed as written. <worktree_of> is '-' when it is not given. The forms come from cd and $PWD,
 # with no subshell, so that a worktree adds no process. Each path is absolute. The caller
 # runs in a subshell, so the change of the working directory stays there.
 repo_forms() {
-  local logical physical of="${4:--}"
+  local logical physical worktree_of="${4:--}"
   if [ -d "$2" ] && cd "$2" 2>/dev/null; then
     logical="$PWD"
     cd -P . 2>/dev/null && physical="$PWD" || physical="$logical"
-    printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$1" "$logical" "$3" "$of" "$1" "$physical" "$3" "$of"
+    printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$1" "$logical" "$3" "$worktree_of" "$1" "$physical" "$3" "$worktree_of"
   else
-    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$of"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$worktree_of"
   fi
 }
 
@@ -557,22 +558,22 @@ override_line() {
 }
 
 # hit_lines <hits>: prints the lines of a block message that say how the gate guards the edited
-# path. <hits> holds one line <origin><TAB><of> for each guarded path that holds the edited
-# path: the last two fields of its line of registered_repos. An edit in a guarded repository
+# path. <hits> holds one line <origin><TAB><worktree_of> for each guarded path that holds the
+# edited path: the last two fields of its line of guarded_paths. An edit in a guarded repository
 # itself names the override only when it is in the path of the override. An edit only in a git
 # worktree of a guarded repository says so, and names the override when it is a worktree of the
 # path of the override.
 hit_lines() {
-  local origin of direct="" override="" worktree=""
-  while IFS="$TAB" read -r origin of; do
+  local origin worktree_of direct="" override="" worktree=""
+  while IFS="$TAB" read -r origin worktree_of; do
     [ -n "$origin" ] || continue
-    if [ "$of" = - ]; then
+    if [ "$worktree_of" = - ]; then
       direct=1
       [ "$origin" != HARNESS_SOURCE_REPO ] || override=direct
     elif [ "$origin" = HARNESS_SOURCE_REPO ]; then
       [ "$override" = direct ] || override=worktree
     else
-      [ -n "$worktree" ] || worktree="$of"
+      [ -n "$worktree" ] || worktree="$worktree_of"
     fi
   done <<EOF
 $1
@@ -596,9 +597,9 @@ override_hit() {
 }
 
 pre_main() {
-  local parsed session target="" candidate projects="" project name repo required \
+  local parsed session target="" candidate projects="" project name path required \
     missing="" reads_file guideline reason unparsed="" route_files file answer problems="" who \
-    problem origin of repos hits=""
+    problem origin worktree_of paths hits=""
   if [ -z "$service_env_lib" ]; then
     pre_without_lib
     return
@@ -620,24 +621,24 @@ pre_main() {
   parsed="$(parse_payload pre)" || parsed=""
   session="$(printf '%s\n' "$parsed" | sed -n 1p)"
   # The list of the guarded paths, once per edit: it asks git for the worktrees.
-  repos="$(registered_repos)"
+  paths="$(guarded_paths)"
 
-  # Find each guarded path (registered_repos) that holds the target: two Services can have
+  # Find each guarded path (guarded_paths) that holds the target: two Services can have
   # one guarded path, also through the override or a git worktree. The target is the first
   # path form that a guarded path holds.
   while IFS= read -r candidate; do
     [ -n "$candidate" ] || continue
-    while IFS="$TAB" read -r name repo origin of; do
-      [ -n "$repo" ] || continue
+    while IFS="$TAB" read -r name path origin worktree_of; do
+      [ -n "$path" ] || continue
       case "$candidate" in
-        "$repo"/*)
+        "$path"/*)
           projects="$(add_once "$projects" "$name")"
           [ -n "$target" ] || target="$candidate"
-          hits="${hits}${origin}${TAB}${of}"$'\n'
+          hits="${hits}${origin}${TAB}${worktree_of}"$'\n'
           ;;
       esac
     done <<EOF
-$repos
+$paths
 EOF
   done <<EOF
 $(printf '%s\n' "$parsed" | sed 1d)
@@ -647,16 +648,16 @@ EOF
     # A target path that lies outside every repository is not the gate's business.
     [ -z "$(printf '%s\n' "$parsed" | sed -n 2p)" ] || return 0
     # No target path could be read: fail closed if the raw payload names a guarded path.
-    while IFS="$TAB" read -r name repo origin of; do
-      [ -n "$repo" ] || continue
-      if printf '%s' "$payload" | grep -qF -- "$repo/"; then
+    while IFS="$TAB" read -r name path origin worktree_of; do
+      [ -n "$path" ] || continue
+      if printf '%s' "$payload" | grep -qF -- "$path/"; then
         projects="$(add_once "$projects" "$name")"
-        [ -n "$target" ] || target="(unparsed hook payload that names $repo/)"
+        [ -n "$target" ] || target="(unparsed hook payload that names $path/)"
         unparsed=1
-        hits="${hits}${origin}${TAB}${of}"$'\n'
+        hits="${hits}${origin}${TAB}${worktree_of}"$'\n'
       fi
     done <<EOF
-$repos
+$paths
 EOF
     [ -n "$projects" ] || return 0
   fi
@@ -677,8 +678,8 @@ EOF
     {
       echo "BLOCKED by the standards gate: the route file is missing."
       echo "  $ROUTES"
-      echo "The gate cannot tell which guidelines this edit needs, so it blocks every edit in"
-      echo "a registered source repository. Restore standards/$ROUTE_FILE."
+      echo "The gate cannot tell which guidelines this edit needs, so it blocks"
+      echo "every edit in a guarded path. Restore standards/$ROUTE_FILE."
     } >&2
     return 2
   fi
@@ -686,8 +687,8 @@ EOF
   if [ -n "$problem" ]; then
     {
       echo "BLOCKED by the standards gate: $problem"
-      echo "The gate cannot tell which guidelines this edit needs, so it blocks every edit in"
-      echo "a registered source repository. Fix standards/$ROUTE_FILE (bash standards/check-routes.sh)."
+      echo "The gate cannot tell which guidelines this edit needs, so it blocks"
+      echo "every edit in a guarded path. Fix standards/$ROUTE_FILE (bash standards/check-routes.sh)."
     } >&2
     return 2
   fi

@@ -959,6 +959,21 @@ run_pre "$(edit_payload t18 file_path "$RUN_GIT_WT/src/main/A.one")"
 assert_allowed "GIT_DIR of the session names another repository: its worktrees are not guarded"
 unset GIT_DIR
 
+#    The common route file is missing, or has a broken row: the message says that the gate blocks
+#    each edit in a guarded path, also in a linked worktree and in the path of the override.
+mv "$H/standards/gate-routes.txt" "$H/standards/gate-routes.off"
+run_pre "$(edit_payload t26 file_path "$OMEGA_WT/README.md")"
+assert_blocked "missing route file: an edit in a linked worktree is blocked"
+assert_mentions "missing route file: the message names each guarded path" "every edit in a guarded path"
+mv "$H/standards/gate-routes.off" "$H/standards/gate-routes.txt"
+cp "$H/standards/gate-routes.txt" "$SANDBOX/common-routes-2"
+printf '%s\n' '*.one | standards/guidelines/core.md | a | b' >> "$H/standards/gate-routes.txt"
+with_override "gamma:$RUN_GIT" run_pre "$(edit_payload t26 file_path "$RUN_GIT/README.md")"
+assert_blocked "common route file with a bad row: an edit in the path of the override is blocked"
+assert_mentions "common route file with a bad row: the message names each guarded path" \
+  "every edit in a guarded path"
+cp "$SANDBOX/common-routes-2" "$H/standards/gate-routes.txt"
+
 #    The header of the gate states that the guarded paths hold each linked worktree of a guarded
 #    repository, and what a repository with no git gives.
 gate_header="$(sed -n '1,/^set -uo pipefail/p' "$REAL_ROOT/hooks/standards-gate.sh" | sed 's/^#//' | tr '\n' ' ' \
