@@ -205,8 +205,8 @@ tickets: <the path of each ticket file that you wrote, in the order of the numbe
   - `implement-spec`: `spec` is the path of the spec file. `branch` is the integration branch.
     `tickets-done` lists the tickets with the state `done`. `tickets-open` lists the tickets
     with no terminal state. A `wontfix` ticket is in neither list. `review` is `done` when
-    `code-review` ran in this start, and `skipped` with `--no-review` or when the skill stopped
-    before its review step. The outcome is `done` only when `tickets-open` is empty.
+    `code-review` ran in this start, and `skipped` with `--no-review`. With no `--no-review`,
+    it is empty when the skill stopped before its review step. The outcome is `done` only when `tickets-open` is empty.
   - `code-review`: `fixed-point` is the fixed point of the review, as the caller or the user
     gave it. `spec` is the path of the spec file that the Spec axis used, or `none`.
     `standards-violations` is the count of the hard violations of the Standards axis,

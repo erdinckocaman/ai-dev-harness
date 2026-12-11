@@ -96,5 +96,5 @@ review: <done or skipped>
 - `outcome` is `done` when the skill reached the end of step 9, and `stopped` when it stopped before. It is `done` only when `tickets-open` is empty. `reason` is empty when the outcome is `done`. Else it says in one line why the skill stopped.
 - `spec` is the path of the spec file. `branch` is the name of the integration branch, in the code repository. Each one is empty when the skill stopped before it knew the value.
 - Read `tickets-done` and `tickets-open` from the `Status:` lines of the ticket files at the end, in the order of the numbers. A `wontfix` ticket is in neither list.
-- `review` is `done` when `code-review` ran in this start. It is `skipped` with `--no-review`, and when the skill stopped before step 7.
+- `review` is `done` when `code-review` ran in this start, and `skipped` with `--no-review`. With no `--no-review`, it is empty when the skill stopped before step 7.
 - A path starts at the root of the harness and has no whitespace. A list separates its items with one space.
