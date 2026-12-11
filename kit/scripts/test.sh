@@ -35,7 +35,9 @@ Usage:
              test suite runs. Put a selector that starts with - after --.
   --project  The service project (a folder under projects/, with a service.env).
              Default: the project the working directory is in.
-  --repo     The source repository. Default: SOURCE_REPO of the project's service.env.
+  --repo     The source repository. Without --repo: the path of HARNESS_SOURCE_REPO when its
+             value <project>:<path> names this project, else SOURCE_REPO of the project's
+             service.env.
 
 Runs the tests with the test operation of the service's Stack (STACK in service.env). The
 output ends with the total line:

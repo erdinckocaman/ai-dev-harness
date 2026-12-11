@@ -21,8 +21,9 @@ ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd -P)"
 SANDBOX="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$SANDBOX"' EXIT
 export HOME="$SANDBOX/home"
-# The projects and Stack folders of the harness copy, never a test folder of the caller.
-unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR
+# The projects and Stack folders of the harness copy, never a test folder of the caller, and
+# never the override of the source checkout of the caller's environment.
+unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR HARNESS_SOURCE_REPO
 REPOS="$HOME/src"
 HARNESS="$SANDBOX/harness"
 PROJECTS="$HARNESS/projects"
@@ -235,6 +236,19 @@ expect_out "project: shop-orders" "the dry run proposes the repository folder na
 expect_out "absent   AGENTS.md" "the dry run lists the files it would create"
 expect_out "  SERVICE_PORT=9010" "the dry run reports the service.env values"
 expect_no_path "$PROJECTS/shop-orders" "a dry run writes nothing"
+
+# new-project does not read HARNESS_SOURCE_REPO: a wrong form does not stop it, and a value for
+# the project does not change its SOURCE_REPO.
+out="$(cd "$HARNESS" && HARNESS_SOURCE_REPO=no-colon MS_KIT_STACKS_DIR="$STACKS" bash "$NEW_PROJECT" \
+  --dry-run "$ORDERS" 2>&1)"
+rc=$?
+expect_rc 0 "a wrong form of HARNESS_SOURCE_REPO does not stop new-project"
+expect_no_out "HARNESS_SOURCE_REPO" "new-project does not name HARNESS_SOURCE_REPO"
+out="$(cd "$HARNESS" && HARNESS_SOURCE_REPO="shop-orders:$SANDBOX/elsewhere" MS_KIT_STACKS_DIR="$STACKS" \
+  bash "$NEW_PROJECT" --dry-run "$ORDERS" 2>&1)"
+rc=$?
+expect_rc 0 "an override for the project does not stop new-project"
+expect_out "SOURCE_REPO=$ORDERS" "an override for the project does not change the SOURCE_REPO of new-project"
 
 new_project --name shop "$ORDERS"
 expect_rc 0 "a run with --name succeeds"
