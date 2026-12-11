@@ -136,7 +136,7 @@ is callable.
   seams with the user, `to-tickets` asks for the approval of the breakdown, and `code-review`
   asks for a missing fixed point, and for the spec when it finds none. A caller gives the
   inputs, and answers each question or replaces it with a step of its own. A question is not the
-  end of a skill: while the skill waits for the answer, its message has no result block.
+  end of a skill (see "The result block").
 
 ## The sections of a callable skill
 
@@ -186,6 +186,9 @@ tickets: <the path of each ticket file that you wrote, in the order of the numbe
   of the message is the line of the last field: no code fence surrounds the block.
 - **The skill prints the result block in each case:** also at a terminal, and also when it stops
   before its end. A skill has one behavior.
+- **A last message with no result block** means that the skill did not reach its end, for
+  example because it waits for the answer to a question. A caller treats such a message as the
+  outcome `stopped`.
 - **The three common fields:**
   - `result` is the name of the skill.
   - `outcome` is `done` or `stopped`. `stopped` means that the skill did not reach its end.
