@@ -55,9 +55,21 @@ in `kit/scripts/lib/service-env.sh`.
   raises the Harness version in the same change. A raise of the Harness version does not raise
   the contract version.
 
-| Harness version | Contract version | What changed |
-|---|---|---|
-| 1 | 1 | The first version: each part of the closed list, as this document states it |
+| Harness version | Contract version | Accepts the spec folders of the version before | What changed |
+|---|---|---|---|
+| 1 | 1 | — | The first version: each part of the closed list, as this document states it |
+
+The column "Accepts the spec folders of the version before" states whether the callable skills of
+the version accept the spec folders and the tickets of the Harness version before it. The value
+set:
+
+- **`yes` or `no`** for a version after 1.
+- **`—`** for version 1, which has no version before. The character is the em dash (U+2014). A
+  hyphen or another dash is another value.
+
+The interface check reads this table: the header row as it is, the Harness version in the first
+column, and the value of the column "Accepts the spec folders of the version before". A cell of
+that column holds the value alone, with no backticks and no other text.
 
 ## What the Harness version covers
 
@@ -276,9 +288,14 @@ finding, 1 with a finding, and 2 on a usage error. It gives a finding when:
 - a skill of the table of the callable skills is not in the catalog, has no "Arguments" section,
   has no "Result" section, or has a "Result" section that does not name a common field or a
   field of its row;
-- a skill has a "Result" section and is not in the table.
+- a skill has a "Result" section and is not in the table;
+- this document has no table of the Harness versions, or the table has no column "Accepts the
+  spec folders of the version before", has a row with a Harness version that is not a positive
+  whole number, or has a value of that column outside the value set.
 
-The check reads the table and the common fields from this document, and the contract version
-from the harness core. It holds no copy of the table, of a field name or of a version. Its test,
-`scripts/test-check-interface.sh`, builds small trees and asserts the exit status and the
-finding for each. The CI runs both, in each job.
+The check reads the two tables and the common fields from this document, and the contract
+version from the harness core. It holds no copy of a table, of a field name or of a version: of
+the column of the spec folders, it holds only the value set. The reader of the table of the
+Harness versions is `scripts/lib/harness-versions.sh`: each check that reads the table sources
+it. Its test, `scripts/test-check-interface.sh`, builds small trees and asserts the exit status
+and the finding for each. The CI runs both, in each job.
