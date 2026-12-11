@@ -1,6 +1,7 @@
 ---
 name: to-tickets
 description: Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published as one markdown file per ticket in the local issue tracker.
+argument-hint: "<spec file>"
 disable-model-invocation: true
 ---
 
