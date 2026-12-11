@@ -13,6 +13,9 @@
 # stack-one, stack-two and no-routes. The routes of a real Stack are tested in the
 # tests/ folder of that Stack.
 #
+# The test unsets HARNESS_SOURCE_REPO at its start, and sets it only for the cases of the
+# override of the source checkout (section 18).
+#
 # Usage: bash hooks/test-standards-gate.sh     (runs on the macOS /bin/bash 3.2 and on Linux)
 
 set -uo pipefail
@@ -27,6 +30,8 @@ mkdir -p "$TMPDIR"
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR
+# The environment of the person who runs the test changes no result.
+unset HARNESS_SOURCE_REPO
 
 # fixture_file <path> <text>: writes one line of text to a new file.
 fixture_file() {
@@ -518,6 +523,186 @@ if bash "$REAL_ROOT/standards/check-routes.sh" "$REAL_ROOT" >/dev/null; then
 else
   report fail "the route files of this repository pass check-routes.sh" "run bash standards/check-routes.sh"
 fi
+
+# 18. The override of the source checkout: HARNESS_SOURCE_REPO=<project>:<path> names one more
+#     guarded path of the named project. RUN is the checkout of a run at another path: it is no
+#     SOURCE_REPO.
+RUN="$SANDBOX/runs/run-17"
+mkdir -p "$RUN"
+
+# with_override <value> <command...>: runs the command with HARNESS_SOURCE_REPO set to the value.
+with_override() {
+  local value="$1"
+  shift
+  export HARNESS_SOURCE_REPO="$value"
+  "$@"
+  unset HARNESS_SOURCE_REPO
+}
+
+#    A value of the wrong form blocks each edit of the session: also an edit outside each
+#    repository, and an edit with every guideline read. The message names the variable and the form.
+record_all w0
+check_wrong_form() {
+  local label="$1" value="$2"
+  with_override "$value" run_pre "$(edit_payload w0 file_path "$OUTSIDE/README.md")"
+  assert_blocked "wrong form, $label: an edit outside each repository is blocked"
+  assert_mentions "wrong form, $label: names the variable" "HARNESS_SOURCE_REPO"
+  assert_mentions "wrong form, $label: names the form" "<project>:<path>"
+  with_override "$value" run_pre "$(edit_payload w0 file_path "$H/projects/alpha/AGENTS.md")"
+  assert_blocked "wrong form, $label: an edit of a harness file is blocked"
+  with_override "$value" run_pre "$(edit_payload w0 file_path "$ALPHA/README.md")"
+  assert_blocked "wrong form, $label: an edit in a repository is blocked with every guideline read"
+  with_override "$value" run_pre "this is not json and names nothing the gate guards"
+  assert_blocked "wrong form, $label: an unparsed payload is blocked"
+}
+check_wrong_form "no colon" "gamma"
+check_wrong_form "no project" ":$RUN"
+check_wrong_form "no path" "gamma:"
+check_wrong_form "a project with a /" "a/b:$RUN"
+check_wrong_form "a project with a leading dot" ".hidden:$RUN"
+check_wrong_form "a path that is not absolute" "gamma:runs/run-17"
+with_override "gamma" run_gate "$GATE" post "$(printf '{"session_id":"w1","tool_input":{"file_path":"%s/standards/GUIDELINES.md"}}' "$H")"
+assert_allowed "wrong form: a post call still exits 0"
+
+#    An edit in the checkout of the override is blocked until the session has read the routed
+#    guidelines, and then passes. The routes are the common routes plus the routes of the Stack
+#    of the named project: never a guideline of another Stack.
+with_override "alpha:$RUN" check_kind "override for a stack-one project: code" h1 \
+  "$RUN/src/main/pkg/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+with_override "alpha:$RUN" check_kind "override for a stack-one project: a file of the other Stack's kind" h2 \
+  "$RUN/src/main/Order.two" "$BASE $ONE_BASE"
+with_override "gamma:$RUN" check_kind "override for a stack-two project: code" h3 \
+  "$RUN/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$RUN" check_kind "override for a stack-two project: test" h4 \
+  "$RUN/tests/OrderTest.two" "$BASE $TWO_CODE $SHARED_TESTS $TWO_TESTS"
+with_override "gamma:$RUN" check_kind "override for a stack-two project: a file of the other Stack's kind" h5 \
+  "$RUN/src/main/Order.one" "$BASE"
+
+#    The override adds, and never replaces: the SOURCE_REPO of the named project stays guarded,
+#    and a Service that the override does not name is guarded as before.
+with_override "gamma:$RUN" check_kind "override set: the SOURCE_REPO of the named project" h6 \
+  "$GAMMA/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$RUN" check_kind "override set: a Service that the override does not name" h7 \
+  "$ALPHA/core/src/main/pkg/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+with_override "gamma:$RUN" run_pre "$(edit_payload h8 file_path "$OUTSIDE/README.md")"
+assert_allowed "override set: an edit outside each guarded path is allowed"
+
+#    A symlink to the path of the override, and the physical path, both match.
+ln -s "$RUN" "$SANDBOX/run-link"
+PHYSICAL_RUN="$(cd "$RUN" && pwd -P)"
+with_override "gamma:$SANDBOX/run-link" run_pre "$(edit_payload h9 file_path "$SANDBOX/run-link/src/main/A.two")"
+assert_blocked "override through a symlink: an edit through the symlink is blocked"
+with_override "gamma:$SANDBOX/run-link" run_pre "$(edit_payload h9 file_path "$PHYSICAL_RUN/src/main/A.two")"
+assert_blocked "override through a symlink: an edit of the physical path is blocked"
+assert_mentions "override through a symlink: the routes of the named project apply" "$H/$TWO_CODE"
+with_override "gamma:$PHYSICAL_RUN" run_pre "$(edit_payload h9 file_path "$SANDBOX/run-link/src/main/A.two")"
+assert_blocked "override of the physical path: an edit through a symlink is blocked"
+with_override "gamma:$PHYSICAL_RUN" run_pre "$(edit_payload h9 file_path "$RUN/src/main/A.two")"
+assert_blocked "override of the physical path: an edit of the path as the test wrote it is blocked"
+
+#    A payload with no target path that the gate can read, whose raw text names the path of the
+#    override: the base set of the common routes and of the Stack of the named project applies.
+with_override "alpha:$RUN" run_pre "this is not json, but it names $RUN/src/main/A.one"
+assert_blocked "unparsed payload that names the path of the override: blocked"
+assert_mentions "unparsed payload, override: names core.md" "$H/standards/guidelines/core.md"
+assert_mentions "unparsed payload, override: names the base row of the Stack of the named project" "$H/$ONE_BASE"
+assert_not_mentions "unparsed payload, override: no path route applies" "one-code.md"
+assert_mentions "unparsed payload, override: names the variable" "HARNESS_SOURCE_REPO"
+
+#    The path of the override is also the SOURCE_REPO of another Service: the routes of both
+#    Services apply, as for two Services with one source repository.
+with_override "gamma:$ALPHA" check_kind "override at the SOURCE_REPO of another Service: test" h11 \
+  "$ALPHA/tests/OrderTest.one" "$BASE $ONE_BASE $ONE_CODE $SHARED_TESTS $ONE_TESTS $TWO_TESTS"
+with_override "gamma:$ALPHA" run_pre "$(edit_payload h12 file_path "$ALPHA/README.md")"
+assert_mentions "override at the SOURCE_REPO of another Service: names both projects" "the projects 'alpha', 'gamma'"
+
+#    A path of the override that is not a folder is guarded as written.
+with_override "gamma:$SANDBOX/runs/not-yet" run_pre "$(edit_payload h13 file_path "$SANDBOX/runs/not-yet/src/A.two")"
+assert_blocked "override path that is not a folder: an edit in it is blocked"
+assert_mentions "override path that is not a folder: the routes of the named project apply" "$H/$TWO_CODE"
+with_override "gamma:$SANDBOX/runs/not-yet" run_pre "$(edit_payload h13 file_path "$SANDBOX/runs/not-yet-2/A.two")"
+assert_allowed "override path that is not a folder: a sibling with its name as a prefix is allowed"
+
+#    An empty variable is the same as no variable: the gate works as today.
+run_pre "$(edit_payload h14 file_path "$ALPHA/src/main/A.one")"
+unset_code="$last_code"
+unset_stderr="$last_stderr"
+with_override "" run_pre "$(edit_payload h14 file_path "$ALPHA/src/main/A.one")"
+if [ "$last_code" = "$unset_code" ] && [ "$last_stderr" = "$unset_stderr" ]; then
+  report ok "empty variable: the same exit and message as no variable"
+else
+  report fail "empty variable: the same exit and message as no variable" "exit $last_code, not $unset_code (stderr: $last_stderr)"
+fi
+with_override "" run_pre "$(edit_payload h14 file_path "$OUTSIDE/README.md")"
+assert_allowed "empty variable: an edit outside each repository is allowed"
+
+#    A trailing / of the path of the override changes nothing.
+with_override "gamma:$SANDBOX/runs/not-yet/" run_pre "$(edit_payload h13 file_path "$SANDBOX/runs/not-yet/src/A.two")"
+assert_blocked "override path that is not a folder, with a trailing /: an edit in it is blocked"
+with_override "gamma:$RUN/" run_pre "$(edit_payload h13 file_path "$RUN/src/A.two")"
+assert_blocked "override path with a trailing /: an edit in it is blocked"
+
+#    The block message for an edit in the path of the override names the project of the override.
+with_override "gamma:$RUN" run_pre "$(edit_payload h15 file_path "$RUN/src/main/A.two")"
+assert_mentions "block message, override: names the project" "project 'gamma'"
+assert_mentions "block message, override: names the variable" "HARNESS_SOURCE_REPO"
+with_override "gamma:$RUN" run_pre "$(edit_payload h15 file_path "$GAMMA/src/main/A.two")"
+assert_blocked "block message, the SOURCE_REPO of the named project: blocked"
+assert_not_mentions "block message, the SOURCE_REPO of the named project: does not name the variable" \
+  "HARNESS_SOURCE_REPO"
+
+#    A project with no folder, or with no service.env, in this harness: each edit in the path of
+#    the override is blocked, also with every guideline read, and the message names the project.
+#    An edit outside the path passes.
+check_missing_project() {
+  local label="$1" project="$2" fragment="$3"
+  with_override "$project:$RUN" run_pre "$(edit_payload w0 file_path "$RUN/src/main/A.one")"
+  assert_blocked "$label: an edit in the path of the override is blocked with every guideline read"
+  assert_mentions "$label: names the project" "'$project'"
+  assert_mentions "$label: names the variable" "HARNESS_SOURCE_REPO"
+  assert_mentions "$label: says why" "$fragment"
+  with_override "$project:$RUN" run_pre "this is not json, but it names $RUN/src/main/A.one"
+  assert_blocked "$label: an unparsed payload that names the path is blocked"
+  with_override "$project:$RUN" run_pre "$(edit_payload w0 file_path "$OUTSIDE/README.md")"
+  assert_allowed "$label: an edit outside the path is allowed"
+  with_override "$project:$RUN" run_pre "$(edit_payload w0 file_path "$ALPHA/README.md")"
+  assert_allowed "$label: an edit in another repository, with its guidelines read, is allowed"
+}
+check_missing_project "a project with no folder" ghost "this project folder does not exist"
+check_missing_project "a project with no service.env" no-env "this project folder has no service.env"
+
+#    A project with no valid STACK: each edit in its guarded paths is blocked, as today for a
+#    Service, and the path of the override is one of them.
+with_override "nostack:$RUN" check_stack_block "override for a project with no STACK" "$RUN" nostack \
+  "no value for STACK"
+with_override "unknown:$RUN" check_stack_block "override for a project with a STACK of no Stack folder" \
+  "$RUN" unknown "STACK=missing-stack names no Stack folder"
+with_override "nostack:$RUN" run_pre "$(edit_payload v1 file_path "$NOSTACK/README.md")"
+assert_blocked "override for a project with no STACK: its SOURCE_REPO stays blocked"
+
+#    Without the service.env library, the crude block also covers the last folder of the path of
+#    the override: an edit that names that folder is blocked.
+run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$RUN/src/A.one")"
+assert_allowed "no service.env library, no override: an edit in the path of a run is allowed"
+with_override "gamma:$RUN" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$RUN/src/A.one")"
+assert_blocked "no service.env library: an edit that names the last folder of the override is blocked"
+assert_mentions "no service.env library, override: names the variable" "HARNESS_SOURCE_REPO"
+assert_mentions "no service.env library, override: names the folder" "'run-17'"
+assert_mentions "no service.env library, override: says why" "kit/scripts/lib/service-env.sh"
+with_override "gamma:$RUN/" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$RUN/src/A.one")"
+assert_blocked "no service.env library: a trailing / of the override changes nothing"
+with_override "gamma:$RUN" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$OUTSIDE/README.md")"
+assert_allowed "no service.env library, override: an edit outside each repository is allowed"
+with_override "gamma:$RUN" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$ALPHA/README.md")"
+assert_blocked "no service.env library, override: an edit in a SOURCE_REPO stays blocked"
+
+#    A service.env library with no parse of the override is broken: the crude block applies.
+H4="$SANDBOX/old-lib-harness"
+make_harness "$H4"
+printf '%s\n' 'unset -f source_override_parse' >> "$H4/kit/scripts/lib/service-env.sh"
+with_override "gamma:$RUN" run_gate "$H4/hooks/standards-gate.sh" pre "$(edit_payload l6 file_path "$RUN/src/A.one")"
+assert_blocked "a service.env library with no parse of the override: the crude block applies"
+assert_mentions "a service.env library with no parse of the override: says why" "kit/scripts/lib/service-env.sh"
 
 echo
 echo "passed: $pass  failed: $fail"
