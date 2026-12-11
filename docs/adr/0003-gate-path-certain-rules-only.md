@@ -6,6 +6,10 @@
 > `standards/gate-routes.txt`, plus the routes of the Stack of its service,
 > `stacks/<stack>/gate-routes.txt`. A guideline path in a route file starts at the harness
 > root. The decision holds for both files.
+>
+> **Note (2026-12-11):** ADR-0008 amends the guarded paths. The gate guards the `SOURCE_REPO` of
+> each `projects/*/service.env`, the path of the override `HARNESS_SOURCE_REPO`, and each linked
+> git worktree of one of them. The decision holds for each guarded path.
 
 The standards gate (`hooks/standards-gate.sh`) blocks an edit under a registered source
 repository until the session has read the guideline files that the edit routes to. A source

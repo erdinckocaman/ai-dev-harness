@@ -5,7 +5,9 @@ the two invariants below in one line and points here; this file holds the full r
 that exists only behind a pointer is a rule an agent can miss, so the one-line cue stays.
 
 "The project" is the service's folder `projects/<name>/`. "The source repository" is the path
-in its `Scope` section, which is also `SOURCE_REPO` in its `service.env`.
+in its `Scope` section, which is also `SOURCE_REPO` in its `service.env`. When
+`HARNESS_SOURCE_REPO` names the project, its path is the source repository (`scripts/README.md`,
+"The source repository").
 
 ## Invariants
 

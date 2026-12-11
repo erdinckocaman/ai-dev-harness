@@ -1,6 +1,7 @@
 ---
 name: code-review
 description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
+argument-hint: "<fixed point> [<spec file>]"
 ---
 
 Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
@@ -12,22 +13,29 @@ Both axes run as **parallel sub-agents** so they don't pollute each other's cont
 
 The issue tracker is local markdown, described in `docs/agents/issue-tracker.md`.
 
+## Arguments
+
+`/code-review <fixed point> [<spec file>]`:
+
+1. The fixed point: a commit, a branch, a tag or a merge base. Step 1 asks for it when it is missing.
+2. The spec file, when there is one: the path of a `spec.md`, from the root of the harness. With no spec file, step 2 looks for the spec.
+
 ## Process
 
 ### 1. Pin the fixed point
 
-Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
+The fixed point is the first argument, or whatever the user said (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`.
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
+Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents: stop, and end with the result block.
 
 ### 2. Identify the spec source
 
 Look for the originating spec, in this order:
 
-1. Ticket references in the commit messages (a `.scratch/` path, a ticket number, or an external key such as `#123`), read via `docs/agents/issue-tracker.md`.
-2. A path the user passed as an argument.
+1. The spec file of the argument.
+2. Ticket references in the commit messages (a `.scratch/` path, a ticket number, or an external key such as `#123`), read via `docs/agents/issue-tracker.md`.
 3. A spec or ticket under `projects/<name>/.scratch/` (or the root `.scratch/` for the harness) matching the branch name or feature.
 4. If nothing is found, ask the user where the spec is. If they say there isn't one, the **Spec** sub-agent will skip and report "no spec available".
 
@@ -61,13 +69,13 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
+- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. List the hard violations and the judgement calls in two groups, one finding per item: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
 
 **Spec sub-agent prompt** should include:
 
 - The diff command and commit list.
 - The path or fetched contents of the spec.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+- The brief: "Report, one finding per item: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.
 
@@ -75,7 +83,31 @@ If the spec is missing, skip the Spec sub-agent and note this in the final repor
 
 Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings, because the two axes are deliberately separate (see _Why two axes_).
 
-End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
+End the report with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
+
+Then end the message with the result block. Its counts and the totals of the summary come from the same two reports.
+
+## Result
+
+End the last message of the skill with the result block. Give it in each case: at a terminal too, and also when you stop before the end of the skill. When you ask the user a question and wait for the answer, the skill has not ended: give the result block at the end of the skill.
+
+```text
+result: code-review
+outcome: <done or stopped>
+reason: <one line; empty when the outcome is done>
+fixed-point: <the fixed point of the review>
+spec: <the path of the spec file, or none>
+standards-violations: <the count of the hard violations of the Standards axis>
+standards-judgements: <the count of the judgement calls of the Standards axis>
+spec-findings: <the count of the findings of the Spec axis>
+```
+
+- The result block is the last lines of the message: one `name: value` line for each field, in the order of the template, with no other line between them. The last line of the message is the line of the last field, so put no code fence around the block. Each field is present, also with an empty value: then the line is the name and the colon.
+- `result` is the name of the skill. `outcome` is `done` or `stopped`: `done` when the review ran, also with findings; `stopped` when you did not reach the end of the skill, for example when the fixed point does not resolve or the diff is empty. `reason` is one line that says why you stopped. It is empty when the outcome is `done`.
+- `fixed-point` is the fixed point as the argument or the user gave it.
+- `spec` is the path of the spec file that the Spec axis used. When the spec source is a ticket file, it is the `spec.md` of the folder of the ticket. It is `none` when there is no spec, and empty when you stop before step 2. A path starts at the root of the harness and has no whitespace.
+- A count is a whole number. `standards-violations` counts the hard violations of the Standards report, `standards-judgements` its judgement calls, and `spec-findings` the findings of the Spec report. With no spec, `spec-findings` is `0`. When you stop before an axis reports, its counts are empty.
+- The text before the result block is the report of step 5: the `## Standards` and `## Spec` sections and the one-line summary.
 
 ## Why two axes
 

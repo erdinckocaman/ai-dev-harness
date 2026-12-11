@@ -44,7 +44,9 @@ Usage:
 
   --project  The service project (a folder under projects/, with a service.env).
              Default: the project the working directory is in.
-  --repo     The source repository. Default: SOURCE_REPO of the project's service.env.
+  --repo     The source repository. Without --repo: the path of HARNESS_SOURCE_REPO when its
+             value <project>:<path> names this project, else SOURCE_REPO of the project's
+             service.env.
   --timeout  The time limit of the wait for the health probe, in whole seconds. Default: 120.
   --stop     Stop the service that run-local.sh started, then exit.
   <argument> Goes to the start or the stop script of the service's Stack (STACK in

@@ -83,11 +83,13 @@ Inside a project folder the scripts find the project themselves; from anywhere e
 
 ## Configuration
 
-The variables use the prefix `MS_KIT_` (microservice kit).
+The variables of the kit use the prefix `MS_KIT_` (microservice kit). `HARNESS_SOURCE_REPO` has
+no such prefix: the standards gate reads it too.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that the start of a Stack can load (`run-local.sh`; the header of `stacks/<stack>/scripts/start.sh`) |
+| `HARNESS_SOURCE_REPO` | none | Another source checkout of one project, `<project>:<path>` ([`scripts/README.md`](scripts/README.md#the-source-repository)) |
 
 `service.env` keys: [`scripts/README.md`](scripts/README.md#serviceenv).
 

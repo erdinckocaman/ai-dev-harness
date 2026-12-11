@@ -54,7 +54,9 @@ Usage:
 Options:
   --project <name>  The service project (a folder under projects/, with a service.env).
                     Default: the project the working directory is in.
-  --repo <path>     The source repository. Default: SOURCE_REPO of the project's service.env.
+  --repo <path>     The source repository. Without --repo: the path of HARNESS_SOURCE_REPO
+                    when its value <project>:<path> names this project, else SOURCE_REPO of
+                    the project's service.env.
 
 Sets the version in each file of the service that holds it, with the version operation of
 its Stack (STACK in service.env). A version is strict MAJOR.MINOR.PATCH. No git, no commit,

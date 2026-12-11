@@ -39,6 +39,7 @@ What you get:
 ```
 ai-dev-harness/
   AGENTS.md  CLAUDE.md  README.md
+  HARNESS_VERSION        the Harness version of the tree, for an unattended caller
   kit/                   shared scripts, workflow, acceptance-test conventions and the example
                          project (examples/projects/sample-service/)
   standards/             the common standards: GUIDELINES.md (routing table), guidelines/, the
@@ -48,12 +49,14 @@ ai-dev-harness/
   hooks/                 standards-gate.sh and its test
   docs/agents/           issue tracker, triage labels, domain docs
   docs/adr/              decisions of the harness itself
-  docs/                  customizing.md, and the steps for a copy made before the Stack contract
+  docs/                  customizing.md, harness-interface.md (for an unattended caller), and
+                         the steps for a copy made before the Stack contract
   .agents/skills/        the skill catalog (real files)
   .claude/skills/        symlinks to .agents/skills/
   .claude/settings.json  the standards gate hooks
   .github/workflows/     CI: each test script on Linux and macOS, on every push and pull request
-  scripts/               harness checks (check-skills.sh, check-stacks.sh and their tests)
+  scripts/               harness checks (check-skills.sh, check-stacks.sh, check-interface.sh
+                         and their tests)
   projects/<name>/       one folder per service: AGENTS.md, CLAUDE.md, service.env,
                          CODEBASE.md, GLOSSARY.md, docs/adr/, .scratch/, and
                          acceptance-tests/ for a service that can start;
@@ -120,6 +123,7 @@ Run each test from the root. Each one ends with its pass and fail count.
 bash hooks/test-standards-gate.sh
 bash scripts/test-check-skills.sh
 bash scripts/test-check-stacks.sh
+bash scripts/test-check-interface.sh
 bash standards/test-check-routes.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
 bash kit/scripts/test-check.sh
@@ -133,12 +137,13 @@ They need the toolchain of each Stack (`TOOLCHAIN` in `stacks/<stack>/manifest.e
 their first run downloads the dependencies of the samples and of the check tools of each Stack.
 `kit/scripts/test-check.sh` needs only git.
 
-Then run the three data checks on the tree. Each one ends with `OK`:
+Then run the four data checks on the tree. Each one ends with `OK`:
 
 ```bash
 bash scripts/check-skills.sh
 bash scripts/check-stacks.sh
 bash standards/check-routes.sh
+bash scripts/check-interface.sh
 ```
 
 ### 6. Add your first service
@@ -164,6 +169,23 @@ Follow `docs/customizing.md`. Review the standards first: the starter owner chos
 an edit in a service repository until the agent has read the guidelines for that path. Codex,
 opencode and other tools do not load these hooks. Under those tools, only the `AGENTS.md`
 invariant asks the agent to read the guidelines first, and nothing blocks an edit.
+
+## A program as the caller
+
+A program can start an agent session in your copy with no person: an **unattended caller**. The
+starter gives it these parts. Each one also works for a person at a terminal:
+
+- **The version file.** `HARNESS_VERSION` at the root holds one number: the Harness version of
+  the copy. Its place and its form never change. A caller reads it first, and refuses a copy of
+  a version that it does not support.
+- **The override of the source checkout.** `HARNESS_SOURCE_REPO=<project>:<path>` names another
+  checkout of one project: the kit scripts use it, and the standards gate guards it, with no
+  change of `service.env` (`kit/scripts/README.md`, "The source repository").
+- **The callable skills.** `to-spec`, `to-tickets`, `implement-spec` and `code-review` state
+  their arguments, and end with a result block of fixed fields.
+
+`docs/harness-interface.md` lists all that the Harness version covers. `docs/customizing.md`
+says which changes of your copy break an unattended caller.
 
 ## License
 

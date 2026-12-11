@@ -13,6 +13,13 @@
 # stack-one, stack-two and no-routes. The routes of a real Stack are tested in the
 # tests/ folder of that Stack.
 #
+# The test unsets HARNESS_SOURCE_REPO at its start, and sets it only for the cases of the
+# override of the source checkout (section 18).
+#
+# The cases of the linked git worktrees (section 19) make their git repositories in the temp
+# directory. They need git on PATH, and no git setting of the person who runs the test: the test
+# reads no system or global git configuration, and gives each commit its own name and e-mail.
+#
 # Usage: bash hooks/test-standards-gate.sh     (runs on the macOS /bin/bash 3.2 and on Linux)
 
 set -uo pipefail
@@ -27,6 +34,10 @@ mkdir -p "$TMPDIR"
 export HOME="$SANDBOX/home"
 mkdir -p "$HOME"
 unset MS_KIT_PROJECTS_DIR MS_KIT_STACKS_DIR
+# The environment of the person who runs the test changes no result.
+unset HARNESS_SOURCE_REPO
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_CEILING_DIRECTORIES
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null XDG_CONFIG_HOME="$SANDBOX/xdg"
 
 # fixture_file <path> <text>: writes one line of text to a new file.
 fixture_file() {
@@ -518,6 +529,462 @@ if bash "$REAL_ROOT/standards/check-routes.sh" "$REAL_ROOT" >/dev/null; then
 else
   report fail "the route files of this repository pass check-routes.sh" "run bash standards/check-routes.sh"
 fi
+
+# 18. The override of the source checkout: HARNESS_SOURCE_REPO=<project>:<path> names one more
+#     guarded path of the named project. RUN is the checkout of a run at another path: it is no
+#     SOURCE_REPO.
+RUN="$SANDBOX/runs/run-17"
+mkdir -p "$RUN"
+
+# with_override <value> <command...>: runs the command with HARNESS_SOURCE_REPO set to the value.
+with_override() {
+  local value="$1"
+  shift
+  export HARNESS_SOURCE_REPO="$value"
+  "$@"
+  unset HARNESS_SOURCE_REPO
+}
+
+#    A value of the wrong form blocks each edit of the session: also an edit outside each
+#    repository, and an edit with every guideline read. The message names the variable and the form.
+record_all w0
+check_wrong_form() {
+  local label="$1" value="$2"
+  with_override "$value" run_pre "$(edit_payload w0 file_path "$OUTSIDE/README.md")"
+  assert_blocked "wrong form, $label: an edit outside each repository is blocked"
+  assert_mentions "wrong form, $label: names the variable" "HARNESS_SOURCE_REPO"
+  assert_mentions "wrong form, $label: names the form" "<project>:<path>"
+  with_override "$value" run_pre "$(edit_payload w0 file_path "$H/projects/alpha/AGENTS.md")"
+  assert_blocked "wrong form, $label: an edit of a harness file is blocked"
+  with_override "$value" run_pre "$(edit_payload w0 file_path "$ALPHA/README.md")"
+  assert_blocked "wrong form, $label: an edit in a repository is blocked with every guideline read"
+  with_override "$value" run_pre "this is not json and names nothing the gate guards"
+  assert_blocked "wrong form, $label: an unparsed payload is blocked"
+}
+check_wrong_form "no colon" "gamma"
+check_wrong_form "no project" ":$RUN"
+check_wrong_form "no path" "gamma:"
+check_wrong_form "a project with a /" "a/b:$RUN"
+check_wrong_form "a project with a leading dot" ".hidden:$RUN"
+check_wrong_form "a path that is not absolute" "gamma:runs/run-17"
+with_override "gamma" run_gate "$GATE" post "$(printf '{"session_id":"w1","tool_input":{"file_path":"%s/standards/GUIDELINES.md"}}' "$H")"
+assert_allowed "wrong form: a post call still exits 0"
+
+#    An edit in the checkout of the override is blocked until the session has read the routed
+#    guidelines, and then passes. The routes are the common routes plus the routes of the Stack
+#    of the named project: never a guideline of another Stack.
+with_override "alpha:$RUN" check_kind "override for a stack-one project: code" h1 \
+  "$RUN/src/main/pkg/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+with_override "alpha:$RUN" check_kind "override for a stack-one project: a file of the other Stack's kind" h2 \
+  "$RUN/src/main/Order.two" "$BASE $ONE_BASE"
+with_override "gamma:$RUN" check_kind "override for a stack-two project: code" h3 \
+  "$RUN/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$RUN" check_kind "override for a stack-two project: test" h4 \
+  "$RUN/tests/OrderTest.two" "$BASE $TWO_CODE $SHARED_TESTS $TWO_TESTS"
+with_override "gamma:$RUN" check_kind "override for a stack-two project: a file of the other Stack's kind" h5 \
+  "$RUN/src/main/Order.one" "$BASE"
+
+#    The override adds, and never replaces: the SOURCE_REPO of the named project stays guarded,
+#    and a Service that the override does not name is guarded as before.
+with_override "gamma:$RUN" check_kind "override set: the SOURCE_REPO of the named project" h6 \
+  "$GAMMA/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$RUN" check_kind "override set: a Service that the override does not name" h7 \
+  "$ALPHA/core/src/main/pkg/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+with_override "gamma:$RUN" run_pre "$(edit_payload h8 file_path "$OUTSIDE/README.md")"
+assert_allowed "override set: an edit outside each guarded path is allowed"
+
+#    A symlink to the path of the override, and the physical path, both match.
+ln -s "$RUN" "$SANDBOX/run-link"
+PHYSICAL_RUN="$(cd "$RUN" && pwd -P)"
+with_override "gamma:$SANDBOX/run-link" run_pre "$(edit_payload h9 file_path "$SANDBOX/run-link/src/main/A.two")"
+assert_blocked "override through a symlink: an edit through the symlink is blocked"
+with_override "gamma:$SANDBOX/run-link" run_pre "$(edit_payload h9 file_path "$PHYSICAL_RUN/src/main/A.two")"
+assert_blocked "override through a symlink: an edit of the physical path is blocked"
+assert_mentions "override through a symlink: the routes of the named project apply" "$H/$TWO_CODE"
+with_override "gamma:$PHYSICAL_RUN" run_pre "$(edit_payload h9 file_path "$SANDBOX/run-link/src/main/A.two")"
+assert_blocked "override of the physical path: an edit through a symlink is blocked"
+with_override "gamma:$PHYSICAL_RUN" run_pre "$(edit_payload h9 file_path "$RUN/src/main/A.two")"
+assert_blocked "override of the physical path: an edit of the path as the test wrote it is blocked"
+
+#    A payload with no target path that the gate can read, whose raw text names the path of the
+#    override: the base set of the common routes and of the Stack of the named project applies.
+with_override "alpha:$RUN" run_pre "this is not json, but it names $RUN/src/main/A.one"
+assert_blocked "unparsed payload that names the path of the override: blocked"
+assert_mentions "unparsed payload, override: names core.md" "$H/standards/guidelines/core.md"
+assert_mentions "unparsed payload, override: names the base row of the Stack of the named project" "$H/$ONE_BASE"
+assert_not_mentions "unparsed payload, override: no path route applies" "one-code.md"
+assert_mentions "unparsed payload, override: names the variable" "HARNESS_SOURCE_REPO"
+
+#    The path of the override is also the SOURCE_REPO of another Service: the routes of both
+#    Services apply, as for two Services with one source repository.
+with_override "gamma:$ALPHA" check_kind "override at the SOURCE_REPO of another Service: test" h11 \
+  "$ALPHA/tests/OrderTest.one" "$BASE $ONE_BASE $ONE_CODE $SHARED_TESTS $ONE_TESTS $TWO_TESTS"
+with_override "gamma:$ALPHA" run_pre "$(edit_payload h12 file_path "$ALPHA/README.md")"
+assert_mentions "override at the SOURCE_REPO of another Service: names both projects" "the projects 'alpha', 'gamma'"
+
+#    A path of the override that is not a folder is guarded as written.
+with_override "gamma:$SANDBOX/runs/not-yet" run_pre "$(edit_payload h13 file_path "$SANDBOX/runs/not-yet/src/A.two")"
+assert_blocked "override path that is not a folder: an edit in it is blocked"
+assert_mentions "override path that is not a folder: the routes of the named project apply" "$H/$TWO_CODE"
+with_override "gamma:$SANDBOX/runs/not-yet" run_pre "$(edit_payload h13 file_path "$SANDBOX/runs/not-yet-2/A.two")"
+assert_allowed "override path that is not a folder: a sibling with its name as a prefix is allowed"
+
+#    An empty variable is the same as no variable: the gate works as today.
+run_pre "$(edit_payload h14 file_path "$ALPHA/src/main/A.one")"
+unset_code="$last_code"
+unset_stderr="$last_stderr"
+with_override "" run_pre "$(edit_payload h14 file_path "$ALPHA/src/main/A.one")"
+if [ "$last_code" = "$unset_code" ] && [ "$last_stderr" = "$unset_stderr" ]; then
+  report ok "empty variable: the same exit and message as no variable"
+else
+  report fail "empty variable: the same exit and message as no variable" "exit $last_code, not $unset_code (stderr: $last_stderr)"
+fi
+with_override "" run_pre "$(edit_payload h14 file_path "$OUTSIDE/README.md")"
+assert_allowed "empty variable: an edit outside each repository is allowed"
+
+#    A trailing / of the path of the override changes nothing.
+with_override "gamma:$SANDBOX/runs/not-yet/" run_pre "$(edit_payload h13 file_path "$SANDBOX/runs/not-yet/src/A.two")"
+assert_blocked "override path that is not a folder, with a trailing /: an edit in it is blocked"
+with_override "gamma:$RUN/" run_pre "$(edit_payload h13 file_path "$RUN/src/A.two")"
+assert_blocked "override path with a trailing /: an edit in it is blocked"
+
+#    The block message for an edit in the path of the override names the project of the override.
+with_override "gamma:$RUN" run_pre "$(edit_payload h15 file_path "$RUN/src/main/A.two")"
+assert_mentions "block message, override: names the project" "project 'gamma'"
+assert_mentions "block message, override: names the variable" "HARNESS_SOURCE_REPO"
+with_override "gamma:$RUN" run_pre "$(edit_payload h15 file_path "$GAMMA/src/main/A.two")"
+assert_blocked "block message, the SOURCE_REPO of the named project: blocked"
+assert_not_mentions "block message, the SOURCE_REPO of the named project: does not name the variable" \
+  "HARNESS_SOURCE_REPO"
+
+#    A project with no folder, or with no service.env, in this harness: each edit in the path of
+#    the override is blocked, also with every guideline read, and the message names the project.
+#    An edit outside the path passes.
+check_missing_project() {
+  local label="$1" project="$2" fragment="$3"
+  with_override "$project:$RUN" run_pre "$(edit_payload w0 file_path "$RUN/src/main/A.one")"
+  assert_blocked "$label: an edit in the path of the override is blocked with every guideline read"
+  assert_mentions "$label: names the project" "'$project'"
+  assert_mentions "$label: names the variable" "HARNESS_SOURCE_REPO"
+  assert_mentions "$label: says why" "$fragment"
+  with_override "$project:$RUN" run_pre "this is not json, but it names $RUN/src/main/A.one"
+  assert_blocked "$label: an unparsed payload that names the path is blocked"
+  with_override "$project:$RUN" run_pre "$(edit_payload w0 file_path "$OUTSIDE/README.md")"
+  assert_allowed "$label: an edit outside the path is allowed"
+  with_override "$project:$RUN" run_pre "$(edit_payload w0 file_path "$ALPHA/README.md")"
+  assert_allowed "$label: an edit in another repository, with its guidelines read, is allowed"
+}
+check_missing_project "a project with no folder" ghost "this project folder does not exist"
+check_missing_project "a project with no service.env" no-env "this project folder has no service.env"
+
+#    A project with no valid STACK: each edit in its guarded paths is blocked, as today for a
+#    Service, and the path of the override is one of them.
+with_override "nostack:$RUN" check_stack_block "override for a project with no STACK" "$RUN" nostack \
+  "no value for STACK"
+with_override "unknown:$RUN" check_stack_block "override for a project with a STACK of no Stack folder" \
+  "$RUN" unknown "STACK=missing-stack names no Stack folder"
+with_override "nostack:$RUN" run_pre "$(edit_payload v1 file_path "$NOSTACK/README.md")"
+assert_blocked "override for a project with no STACK: its SOURCE_REPO stays blocked"
+
+#    Without the service.env library, the crude block also covers the last folder of the path of
+#    the override: an edit that names that folder is blocked.
+run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$RUN/src/A.one")"
+assert_allowed "no service.env library, no override: an edit in the path of a run is allowed"
+with_override "gamma:$RUN" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$RUN/src/A.one")"
+assert_blocked "no service.env library: an edit that names the last folder of the override is blocked"
+assert_mentions "no service.env library, override: names the variable" "HARNESS_SOURCE_REPO"
+assert_mentions "no service.env library, override: names the folder" "'run-17'"
+assert_mentions "no service.env library, override: says why" "kit/scripts/lib/service-env.sh"
+with_override "gamma:$RUN/" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$RUN/src/A.one")"
+assert_blocked "no service.env library: a trailing / of the override changes nothing"
+with_override "gamma:$RUN" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$OUTSIDE/README.md")"
+assert_allowed "no service.env library, override: an edit outside each repository is allowed"
+with_override "gamma:$RUN" run_gate "$H3/hooks/standards-gate.sh" pre "$(edit_payload l5 file_path "$ALPHA/README.md")"
+assert_blocked "no service.env library, override: an edit in a SOURCE_REPO stays blocked"
+
+#    A service.env library with no parse of the override is broken: the crude block applies.
+H4="$SANDBOX/old-lib-harness"
+make_harness "$H4"
+printf '%s\n' 'unset -f source_override_parse' >> "$H4/kit/scripts/lib/service-env.sh"
+with_override "gamma:$RUN" run_gate "$H4/hooks/standards-gate.sh" pre "$(edit_payload l6 file_path "$RUN/src/A.one")"
+assert_blocked "a service.env library with no parse of the override: the crude block applies"
+assert_mentions "a service.env library with no parse of the override: says why" "kit/scripts/lib/service-env.sh"
+
+# 19. The linked git worktrees. The gate guards each git worktree of a guarded repository (a
+#     SOURCE_REPO, or the path of the override), with the routes of the same Service. The gate asks
+#     git for the list at each edit.
+
+# git_repo <dir>: a new git repository with one empty commit.
+git_repo() {
+  mkdir -p "$1" \
+    && git -C "$1" -c init.defaultBranch=main init -q \
+    && git -C "$1" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false \
+      commit -q --allow-empty -m init
+}
+
+# git_worktree <repository> <dir>: adds a linked worktree of the repository at the folder.
+git_worktree() {
+  git -C "$1" worktree add -q --detach "$2"
+}
+
+# with_path <path> <command...>: runs the command with PATH set to the value.
+with_path() {
+  local saved="$PATH"
+  PATH="$1"
+  shift
+  "$@"
+  PATH="$saved"
+}
+
+OMEGA="$SANDBOX/git/omega-service"            # stack-one, a git repository
+OMEGA_WT="$SANDBOX/worktrees/omega-wt"        # a linked worktree of OMEGA
+OMEGA_LATE="$SANDBOX/worktrees/omega-late"    # a linked worktree of OMEGA, added during a session
+SIGMA="$SANDBOX/git/sigma-main"               # the main worktree of a repository ...
+SIGMA_WT="$SANDBOX/worktrees/sigma-wt"        # ... whose linked worktree is the SOURCE_REPO of sigma
+SIGMA_WT2="$SANDBOX/worktrees/sigma-wt2"      # ... and a second linked worktree
+NOSTACK_GIT="$SANDBOX/git/nostack-git"        # a git repository of a project with no STACK
+NOSTACK_GIT_WT="$SANDBOX/worktrees/nostack-git-wt"
+RUN_GIT="$SANDBOX/runs/run-git"               # the checkout of the override: a git repository
+RUN_GIT_WT="$SANDBOX/worktrees/run-git-wt"    # a linked worktree of RUN_GIT
+OUTER="$SANDBOX/git/outer"                    # a git repository that holds the SOURCE_REPO of inner
+OUTER_WT="$SANDBOX/worktrees/outer-wt"
+KAPPA="$SANDBOX/git/kappa-main"               # the main worktree of a repository ...
+KAPPA_WT="$SANDBOX/worktrees/kappa-wt"        # ... whose linked worktree holds the SOURCE_REPO of kappa
+git_ok=1
+{
+  git_repo "$OMEGA" && git_worktree "$OMEGA" "$OMEGA_WT" \
+    && git_repo "$SIGMA" && git_worktree "$SIGMA" "$SIGMA_WT" && git_worktree "$SIGMA" "$SIGMA_WT2" \
+    && git_repo "$NOSTACK_GIT" && git_worktree "$NOSTACK_GIT" "$NOSTACK_GIT_WT" \
+    && git_repo "$RUN_GIT" && git_worktree "$RUN_GIT" "$RUN_GIT_WT" \
+    && git_repo "$OUTER" && git_worktree "$OUTER" "$OUTER_WT" \
+    && mkdir -p "$OUTER/inner-service" "$OUTER_WT/inner-service" "$OUTER/run-sub" "$OUTER_WT/run-sub" \
+    && git_repo "$KAPPA" && git_worktree "$KAPPA" "$KAPPA_WT" && mkdir -p "$KAPPA/svc" "$KAPPA_WT/svc"
+} > "$SANDBOX/git.out" 2>&1 || git_ok=""
+if [ -n "$git_ok" ]; then
+  report ok "the git repositories and worktrees of the test are made"
+else
+  report fail "the git repositories and worktrees of the test are made" "$(cat "$SANDBOX/git.out")"
+fi
+project omega "STACK=stack-one\nSOURCE_REPO=$OMEGA\n"
+project sigma "STACK=stack-one\nSOURCE_REPO=$SIGMA_WT\n"
+project omega-nostack "SOURCE_REPO=$NOSTACK_GIT\n"
+project inner "STACK=stack-two\nSOURCE_REPO=$OUTER/inner-service\n"
+project kappa "STACK=stack-one\nSOURCE_REPO=$KAPPA_WT/svc\n"
+
+#    An edit in a linked worktree of a registered source repository is blocked with the routes of
+#    its Service, and passes after the session has read the routed guidelines.
+check_kind "a linked worktree of a SOURCE_REPO: code" t1 "$OMEGA_WT/src/main/pkg/Order.one" \
+  "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+check_kind "a linked worktree of a SOURCE_REPO: test" t2 "$OMEGA_WT/tests/OrderTest.one" \
+  "$BASE $ONE_BASE $ONE_CODE $SHARED_TESTS $ONE_TESTS"
+check_kind "a linked worktree of a SOURCE_REPO: a file of the other Stack's kind" t3 \
+  "$OMEGA_WT/src/main/Order.two" "$BASE $ONE_BASE"
+run_pre "$(edit_payload t4 file_path "$OMEGA_WT/src/main/A.one")"
+assert_mentions "a linked worktree of a SOURCE_REPO: names the project" "project 'omega'"
+assert_mentions "a linked worktree of a SOURCE_REPO: names the edited file" "$OMEGA_WT/src/main/A.one"
+assert_mentions "a linked worktree of a SOURCE_REPO: says that the path is in a git worktree" "git worktree"
+assert_not_mentions "a linked worktree of a SOURCE_REPO: does not name the variable" "HARNESS_SOURCE_REPO"
+run_pre "$(edit_payload t4 file_path "$OMEGA/src/main/A.one")"
+assert_blocked "the repository of a linked worktree: stays guarded"
+assert_not_mentions "the repository of a linked worktree: no line about a git worktree" "git worktree"
+run_pre "$(edit_payload t4 file_path "$OMEGA_WT-old/src/main/A.one")"
+assert_allowed "a sibling with the name of a linked worktree as a prefix: allowed"
+#    git lists a worktree by its physical path: an unparsed payload that names that path is blocked.
+PHYSICAL_OMEGA_WT="$(cd "$OMEGA_WT" && pwd -P)"
+run_pre "this is not json, but it names $PHYSICAL_OMEGA_WT/src/main/A.one"
+assert_blocked "an unparsed payload that names a linked worktree: blocked"
+assert_mentions "an unparsed payload that names a linked worktree: names the base row of the Stack" "$H/$ONE_BASE"
+assert_not_mentions "an unparsed payload that names a linked worktree: no path route applies" "one-code.md"
+
+#    The guarded path is itself a linked worktree: git also lists the main worktree and each other
+#    linked worktree of the repository, and the gate guards them with the routes of the same Service.
+check_kind "the main worktree of a SOURCE_REPO that is a linked worktree" t5 "$SIGMA/src/main/Order.one" \
+  "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+check_kind "another linked worktree of a SOURCE_REPO that is a linked worktree" t6 \
+  "$SIGMA_WT2/src/main/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+
+#    An edit in a linked worktree of the checkout of the override is blocked with the routes of the
+#    Stack of the named project, and the message names that project and the variable.
+run_pre "$(edit_payload t7 file_path "$RUN_GIT_WT/src/main/A.two")"
+assert_allowed "no override: an edit in a linked worktree of a checkout that is not guarded is allowed"
+with_override "gamma:$RUN_GIT" check_kind "a linked worktree of the checkout of the override: code" t8 \
+  "$RUN_GIT_WT/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$RUN_GIT" check_kind "a linked worktree of the checkout of the override: test" t9 \
+  "$RUN_GIT_WT/tests/OrderTest.two" "$BASE $TWO_CODE $SHARED_TESTS $TWO_TESTS"
+with_override "gamma:$RUN_GIT" run_pre "$(edit_payload t10 file_path "$RUN_GIT_WT/src/main/A.two")"
+assert_mentions "a linked worktree of the checkout of the override: names the project" "project 'gamma'"
+assert_mentions "a linked worktree of the checkout of the override: names the variable" "HARNESS_SOURCE_REPO"
+assert_mentions "a linked worktree of the checkout of the override: says that the path is in a git worktree" \
+  "git worktree"
+assert_mentions "a linked worktree of the checkout of the override: names the path of the override" "$RUN_GIT"
+with_override "ghost:$RUN_GIT" run_pre "$(edit_payload v1 file_path "$RUN_GIT_WT/src/main/A.one")"
+assert_blocked "a linked worktree of the checkout of the override for a project with no folder: blocked"
+assert_mentions "a linked worktree of the checkout of the override for a project with no folder: names the project" \
+  "'ghost'"
+
+#    The gate asks git for the list at each edit: a worktree that is added after the start of the
+#    session is guarded at the next edit.
+run_pre "$(edit_payload t11 file_path "$OMEGA_LATE/src/main/A.one")"
+assert_allowed "a worktree that is not yet added: an edit at its path is allowed"
+git_worktree "$OMEGA" "$OMEGA_LATE" > /dev/null 2>&1
+run_pre "$(edit_payload t11 file_path "$OMEGA_LATE/src/main/A.one")"
+assert_blocked "a worktree added after the start of the session: the next edit is blocked"
+assert_mentions "a worktree added after the start of the session: the routes of the Service apply" "$H/$ONE_LAYERS"
+
+#    A symlink to a worktree, and its physical path, both match.
+ln -s "$OMEGA_WT" "$SANDBOX/omega-wt-link"
+run_pre "$(edit_payload t12 file_path "$SANDBOX/omega-wt-link/src/main/A.one")"
+assert_blocked "a symlink to a linked worktree: an edit through the symlink is blocked"
+assert_mentions "a symlink to a linked worktree: the routes of the Service apply" "$H/$ONE_LAYERS"
+run_pre "$(edit_payload t12 file_path "$PHYSICAL_OMEGA_WT/src/main/A.one")"
+assert_blocked "a symlink to a linked worktree: an edit of the physical path is blocked"
+#    A worktree that git added through a symlinked folder: the path through the symlink matches too.
+ln -s "$SANDBOX/worktrees" "$SANDBOX/worktrees-link"
+git_worktree "$OMEGA" "$SANDBOX/worktrees-link/omega-wt3" > /dev/null 2>&1
+run_pre "$(edit_payload t12 file_path "$SANDBOX/worktrees-link/omega-wt3/src/main/A.one")"
+assert_blocked "a worktree added through a symlinked folder: an edit through the symlink is blocked"
+run_pre "$(edit_payload t12 file_path "$SANDBOX/worktrees/omega-wt3/src/main/A.one")"
+assert_blocked "a worktree added through a symlinked folder: an edit of the real folder is blocked"
+#    A SOURCE_REPO through a symlink: git lists the worktrees of the repository behind it.
+ln -s "$OMEGA" "$SANDBOX/omega-link"
+project omega-by-link "STACK=stack-two\nSOURCE_REPO=$SANDBOX/omega-link\n"
+run_pre "$(edit_payload t13 file_path "$OMEGA_WT/src/main/A.two")"
+assert_mentions "a SOURCE_REPO through a symlink: the routes of its Service apply in a linked worktree" \
+  "$H/$TWO_CODE"
+rm -r "$H/projects/omega-by-link"
+
+#    A Service with no valid STACK: an edit in a linked worktree of its source repository is
+#    blocked, as an edit in the repository itself.
+check_stack_block "a linked worktree of a SOURCE_REPO with no STACK" "$NOSTACK_GIT_WT" omega-nostack \
+  "no value for STACK"
+check_stack_block "the SOURCE_REPO with no STACK of a linked worktree" "$NOSTACK_GIT" omega-nostack \
+  "no value for STACK"
+
+#    A source repository that is not a git repository is guarded as before, with no error message.
+run_pre "$(edit_payload t14 file_path "$ALPHA/src/main/A.one")"
+assert_blocked "a SOURCE_REPO that is not a git repository: blocked"
+assert_mentions "a SOURCE_REPO that is not a git repository: the routes of its Service apply" "$H/$ONE_LAYERS"
+assert_not_mentions "a SOURCE_REPO that is not a git repository: no git message" "fatal"
+assert_not_mentions "a SOURCE_REPO that is not a git repository: no line about a git worktree" "git worktree"
+run_pre "$(edit_payload v1 file_path "$ALPHA/src/main/A.one")"
+assert_allowed "a SOURCE_REPO that is not a git repository: allowed once the routed set is read"
+if [ -z "$last_stderr" ]; then
+  report ok "a SOURCE_REPO that is not a git repository: an allowed edit gives no message"
+else
+  report fail "a SOURCE_REPO that is not a git repository: an allowed edit gives no message" "$last_stderr"
+fi
+#    A SOURCE_REPO that is a folder in a git repository, not its top folder: the gate guards the same
+#    folder in each worktree of the enclosing repository, and never the rest of that repository.
+run_pre "$(edit_payload t15 file_path "$OUTER/inner-service/src/A.two")"
+assert_blocked "a SOURCE_REPO in a git repository: an edit in it is blocked"
+run_pre "$(edit_payload t15 file_path "$OUTER/README.md")"
+assert_allowed "a SOURCE_REPO in a git repository: an edit in the enclosing repository is allowed"
+run_pre "$(edit_payload t15 file_path "$OUTER_WT/README.md")"
+assert_allowed "a SOURCE_REPO in a git repository: an edit in a worktree of the enclosing repository is allowed"
+check_kind "a SOURCE_REPO in a git repository: the same folder in a linked worktree" t19 \
+  "$OUTER_WT/inner-service/src/main/Order.two" "$BASE $TWO_CODE"
+run_pre "$(edit_payload t20 file_path "$OUTER_WT/inner-service/src/A.two")"
+assert_mentions "a SOURCE_REPO in a git repository: the same folder in a linked worktree names the project" \
+  "project 'inner'"
+assert_mentions "a SOURCE_REPO in a git repository: the same folder in a linked worktree is a git worktree" \
+  "git worktree"
+run_pre "$(edit_payload t20 file_path "$OUTER_WT/inner-service-old/src/A.two")"
+assert_allowed "a SOURCE_REPO in a git repository: a sibling with the name of the folder as a prefix is allowed"
+check_kind "a SOURCE_REPO in a linked worktree: the same folder in the main worktree" t21 \
+  "$KAPPA/svc/src/main/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+run_pre "$(edit_payload t22 file_path "$KAPPA/README.md")"
+assert_allowed "a SOURCE_REPO in a linked worktree: the rest of the main worktree is allowed"
+with_override "gamma:$OUTER/run-sub" check_kind \
+  "the path of the override in a git repository: the same folder in a linked worktree" t23 \
+  "$OUTER_WT/run-sub/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$OUTER/run-sub" run_pre "$(edit_payload t24 file_path "$OUTER_WT/run-sub/src/A.two")"
+assert_mentions "the path of the override in a git repository: names the variable in a linked worktree" \
+  "HARNESS_SOURCE_REPO"
+with_override "gamma:$OUTER/run-sub" run_pre "$(edit_payload t24 file_path "$OUTER_WT/README.md")"
+assert_allowed "the path of the override in a git repository: the rest of a linked worktree is allowed"
+#    A SOURCE_REPO in a git repository, through a symlink to the repository: the folder of the
+#    physical path is guarded in each worktree.
+ln -s "$OUTER" "$SANDBOX/outer-link"
+project inner-by-link "STACK=stack-one\nSOURCE_REPO=$SANDBOX/outer-link/inner-service\n"
+run_pre "$(edit_payload t25 file_path "$OUTER_WT/inner-service/src/A.two")"
+assert_mentions "a SOURCE_REPO in a git repository through a symlink: its routes apply in a linked worktree" \
+  "$H/$ONE_BASE"
+rm -r "$H/projects/inner-by-link"
+
+#    When git fails, or is not on PATH, the gate finds no worktree, and still guards the path of the
+#    repository itself.
+FAIL_GIT="$SANDBOX/fail-git-bin"
+mkdir -p "$FAIL_GIT"
+cat > "$FAIL_GIT/git" <<FAKE
+#!/bin/sh
+# A git that fails: it prints a worktree list and an error, and exits 128.
+printf 'worktree %s\n\n' "$OUTSIDE" "$OMEGA_WT"
+echo "fatal: this git fails for the test" >&2
+exit 128
+FAKE
+chmod +x "$FAIL_GIT/git"
+with_path "$FAIL_GIT:$PATH" run_pre "$(edit_payload v1 file_path "$OMEGA_WT/src/main/A.one")"
+assert_allowed "git fails: an edit in a linked worktree is allowed (no worktree is found)"
+if [ -z "$last_stderr" ]; then
+  report ok "git fails: no error message"
+else
+  report fail "git fails: no error message" "$last_stderr"
+fi
+with_path "$FAIL_GIT:$PATH" run_pre "$(edit_payload v1 file_path "$OUTSIDE/README.md")"
+assert_allowed "git fails: the output of the failed git is not read"
+with_path "$FAIL_GIT:$PATH" run_pre "$(edit_payload t16 file_path "$OMEGA/src/main/A.one")"
+assert_blocked "git fails: the repository itself stays guarded"
+assert_mentions "git fails: the routes of the Service apply in the repository" "$H/$ONE_LAYERS"
+NO_GIT="$SANDBOX/no-git-bin"
+mkdir -p "$NO_GIT"
+for tool in awk cat cut dirname grep head mkdir python3 rm sed sort tail tr wc; do
+  tool_path="$(command -v "$tool" 2>/dev/null)" && ln -s "$tool_path" "$NO_GIT/$tool"
+done
+with_path "$NO_GIT" run_pre "$(edit_payload v1 file_path "$OMEGA_WT/src/main/A.one")"
+assert_allowed "no git on PATH: an edit in a linked worktree is allowed (no worktree is found)"
+if [ -z "$last_stderr" ]; then
+  report ok "no git on PATH: no error message"
+else
+  report fail "no git on PATH: no error message" "$last_stderr"
+fi
+with_path "$NO_GIT" run_pre "$(edit_payload t17 file_path "$OMEGA/src/main/A.one")"
+assert_blocked "no git on PATH: the repository itself stays guarded"
+assert_mentions "no git on PATH: the routes of the Service apply in the repository" "$H/$ONE_LAYERS"
+
+#    A git variable of the session that names another repository changes no list.
+export GIT_DIR="$RUN_GIT/.git"
+run_pre "$(edit_payload t18 file_path "$OMEGA_WT/src/main/A.one")"
+assert_blocked "GIT_DIR of the session names another repository: a linked worktree stays guarded"
+run_pre "$(edit_payload t18 file_path "$RUN_GIT_WT/src/main/A.one")"
+assert_allowed "GIT_DIR of the session names another repository: its worktrees are not guarded"
+unset GIT_DIR
+
+#    The common route file is missing, or has a broken row: the message says that the gate blocks
+#    each edit in a guarded path, also in a linked worktree and in the path of the override.
+mv "$H/standards/gate-routes.txt" "$H/standards/gate-routes.off"
+run_pre "$(edit_payload t26 file_path "$OMEGA_WT/README.md")"
+assert_blocked "missing route file: an edit in a linked worktree is blocked"
+assert_mentions "missing route file: the message names each guarded path" "every edit in a guarded path"
+mv "$H/standards/gate-routes.off" "$H/standards/gate-routes.txt"
+cp "$H/standards/gate-routes.txt" "$SANDBOX/common-routes-2"
+printf '%s\n' '*.one | standards/guidelines/core.md | a | b' >> "$H/standards/gate-routes.txt"
+with_override "gamma:$RUN_GIT" run_pre "$(edit_payload t26 file_path "$RUN_GIT/README.md")"
+assert_blocked "common route file with a bad row: an edit in the path of the override is blocked"
+assert_mentions "common route file with a bad row: the message names each guarded path" \
+  "every edit in a guarded path"
+cp "$SANDBOX/common-routes-2" "$H/standards/gate-routes.txt"
+
+#    The header of the gate states that the guarded paths hold each linked worktree of a guarded
+#    repository, and what a repository with no git gives.
+gate_header="$(sed -n '1,/^set -uo pipefail/p' "$REAL_ROOT/hooks/standards-gate.sh" | sed 's/^#//' | tr '\n' ' ' \
+  | tr -s ' ')"
+for phrase in "linked git worktree" "not a git repository" "no worktree"; do
+  if printf '%s' "$gate_header" | grep -qF -- "$phrase"; then
+    report ok "the header of the gate says '$phrase'"
+  else
+    report fail "the header of the gate says '$phrase'" "hooks/standards-gate.sh"
+  fi
+done
 
 echo
 echo "passed: $pass  failed: $fail"

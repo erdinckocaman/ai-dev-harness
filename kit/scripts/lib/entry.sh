@@ -12,24 +12,36 @@
 #   entry_exec <op>      runs stacks/<stack>/scripts/<op>.sh with entry_args in the source
 #                        repository, and sets entry_status to its exit status (see below).
 #
+# The source repository of a call, in this order (entry_source_repo, the one home of the order):
+#   1. --repo;
+#   2. else the path of HARNESS_SOURCE_REPO=<project>:<path>, when <project> is the project of
+#      the call (an override for another project has no effect on the call);
+#   3. else SOURCE_REPO of the service.env of the project.
+# A value of HARNESS_SOURCE_REPO of the wrong form stops each entry point with exit 2, also with
+# --repo, and also for a call of another project. lib/service-env.sh holds the parse of the value
+# (source_override_parse) and states the wrong forms.
+#
 # entry_prepare gives the Stack script its context in the environment:
-#   MS_KIT_REPO          the source repository: --repo, else SOURCE_REPO (absolute)
+#   MS_KIT_REPO          the source repository of the call (absolute, physical; the order above)
 #   MS_KIT_PROJECT       the project name; MS_KIT_PROJECT_DIR its folder
 #   MS_KIT_STACK         the Stack name; MS_KIT_STACK_DIR its folder
 #   MS_KIT_LIB_DIR       kit/scripts/lib, the helpers of the kit (lib/stack.sh for a Stack)
 #   MS_KIT_TOOLCHAIN     TOOLCHAIN of the manifest of the Stack
-#   MS_KIT_SVC_<KEY>     the value of each common key and each Stack key of service.env
+#   MS_KIT_SVC_<KEY>     the value of each common key and each Stack key of service.env; the
+#                        override does not change MS_KIT_SVC_SOURCE_REPO
 #
 # entry_status: the status of the Stack script when it is 0, 1, 2 or 3. Any other status of
 # the script is 3 (could not run), and so is a Stack with no executable script for the
 # operation. entry_prepare exits 2 on a usage error and on a service.env error, and 3 when the
-# manifest is broken or states another contract version.
+# manifest is broken or states another contract version. A wrong form of HARNESS_SOURCE_REPO, no
+# source repository, and a source repository that is not a folder are usage errors (exit 2).
 
 # shellcheck source=service-env.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/service-env.sh"
 
 entry_project=""
 entry_repo=""
+entry_repo_found=""
 entry_args=()
 entry_status=0
 
@@ -80,13 +92,12 @@ entry_no_args() {
 # entry_prepare [KEY...]: loads the project and its Stack, and exports the context of a Stack
 # script. Stops the entry point on an error (see the header).
 entry_prepare() {
-  local repo key var
+  local repo key var override=0
+  source_override_parse || override=$?
+  [ "$override" -ne 2 ] || service_env_fail "$source_override_reason"
   load_service_env "$entry_project" "$@"
-  repo="${entry_repo:-$svc_repo}"
-  [ -n "$repo" ] \
-    || service_env_fail "no source repository: set SOURCE_REPO in $project_dir/service.env or pass --repo"
-  [ -d "$repo" ] || service_env_fail "source repository not found: $repo"
-  repo="$(cd "$repo" && pwd -P)"
+  entry_source_repo
+  repo="$entry_repo_found"
 
   # A MS_KIT_SVC_ variable of the caller's environment never reaches the Stack.
   for var in $(compgen -e | grep '^MS_KIT_SVC_'); do
@@ -99,6 +110,26 @@ entry_prepare() {
     var="$(service_env_var "$key")"
     export "MS_KIT_SVC_$key=${!var}"
   done
+}
+
+# entry_source_repo: the one home of the order of the source repository, after
+# source_override_parse and load_service_env. Sets entry_repo_found to the physical path of the
+# source repository of the call: --repo, else the path of HARNESS_SOURCE_REPO when its project is
+# the project of the call, else SOURCE_REPO. Stops with exit 2 when there is none, or when it is
+# not a folder.
+entry_source_repo() {
+  local repo origin
+  if [ -n "$entry_repo" ]; then
+    repo="$entry_repo" origin="--repo"
+  elif [ -n "$source_override_project" ] && [ "$source_override_project" = "$project_name" ]; then
+    repo="$source_override_path" origin="the path of HARNESS_SOURCE_REPO"
+  else
+    repo="$svc_repo" origin="SOURCE_REPO in $project_dir/service.env"
+  fi
+  [ -n "$repo" ] \
+    || service_env_fail "no source repository: set SOURCE_REPO in $project_dir/service.env, pass --repo, or set HARNESS_SOURCE_REPO=$project_name:<path>"
+  [ -d "$repo" ] || service_env_fail "source repository not found: $repo ($origin)"
+  entry_repo_found="$(cd "$repo" && pwd -P)"
 }
 
 # entry_exec <operation>: runs the operation of the Stack after entry_prepare; sets entry_status.
