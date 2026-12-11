@@ -32,6 +32,7 @@ usage() { echo "usage: $0 [harness root]" >&2; exit 2; }
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 [ -d "$root" ] || usage
 . "$(dirname "$0")/lib/harness-versions.sh" || exit 2
+. "$(dirname "$0")/lib/release-forms.sh" || exit 2
 cd "$root" || exit 2
 # The bracket expressions below list their characters; C makes the tools read bytes.
 LC_ALL=C
@@ -45,23 +46,15 @@ pair_re='^This tree: Harness version ([0123456789]+), contract version ([0123456
 status=0
 bad() { printf 'FAIL: %s\n' "$*"; status=1; }
 
-# The version file. read succeeds only when a newline ends the first line, and the byte count
-# finds each other byte (a NUL byte, which read drops, too).
+# The version file: one line (one_line) with one Harness version (is_version).
 version=""
 if [ ! -f HARNESS_VERSION ]; then
   bad "HARNESS_VERSION is missing: the tree states no Harness version"
+elif number="$(one_line HARNESS_VERSION)" && is_version "$number"; then
+  version="$number"
 else
-  number=""
-  IFS= read -r number < HARNESS_VERSION || number=""
-  case "$number" in
-    '' | 0* | *[!0123456789]*) number="" ;;
-  esac
-  if [ -n "$number" ] && [ "$(($(wc -c < HARNESS_VERSION)))" -eq "$((${#number} + 1))" ]; then
-    version="$number"
-  else
-    bad "HARNESS_VERSION does not have the form of the version file: one line with one" \
-      "positive whole number in decimal digits, with no leading zero, and one newline at the end"
-  fi
+  bad "HARNESS_VERSION does not have the form of the version file: one line with one" \
+    "positive whole number in decimal digits, with no leading zero, and one newline at the end"
 fi
 
 # The contract version of the harness core, as the core sets it.
@@ -96,22 +89,17 @@ fi
 # are not the em dash.
 if [ -f "$doc" ]; then
   versions="$(harness_versions "$doc")"
-  case $? in
-    3) bad "$doc has no table of the Harness versions (a header row with the first cell" \
-      "'Harness version')" ;;
-    4) bad "the table of the Harness versions in $doc has no column '$HARNESS_VERSIONS_COLUMN'" ;;
-  esac
+  fault="$(harness_versions_fault "$?" "$doc")" && bad "$fault"
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     row_version="${row%%|*}"
     row_value="${row#*|}"
-    case "$row_version" in
-      '' | 0* | *[!0123456789]*)
-        bad "the table of the Harness versions in $doc has a row with the Harness version" \
-          "'$row_version': a Harness version is a positive whole number in decimal digits, with" \
-          "no leading zero"
-        continue ;;
-    esac
+    is_version "$row_version" || {
+      bad "the table of the Harness versions in $doc has a row with the Harness version" \
+        "'$row_version': a Harness version is a positive whole number in decimal digits, with" \
+        "no leading zero"
+      continue
+    }
     states="the table of the Harness versions in $doc states '$row_value' for Harness version"
     states="$states $row_version in the column '$HARNESS_VERSIONS_COLUMN'"
     if [ "$row_version" = 1 ]; then

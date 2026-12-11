@@ -123,6 +123,11 @@ usage() { echo "$usage_line" >&2; echo "update: usage error: $*"; exit 2; }
 refuse() { echo "update: usage error: $*"; exit 2; }
 could_not_run() { echo "update: could not run: $*"; exit 3; }
 
+# The forms of the release tags and of the version file are in lib/release-forms.sh, beside this
+# script: one_line, is_version and is_tag.
+case "$0" in */*) here="${0%/*}" ;; *) here=. ;; esac
+. "$here/lib/release-forms.sh" || could_not_run "cannot read $here/lib/release-forms.sh"
+
 starter="" copy="" from="" to="" plan=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -159,26 +164,6 @@ git -C "$starter" rev-parse --git-dir > /dev/null 2>&1 ||
   usage "the copy '$copy' is not the root of a git work tree"
 
 # --- The from-release ---------------------------------------------------------------------------
-
-# one_line <file> - prints the line of the file when the file holds one line, one newline at the
-# end, and no other byte; else fails. The same rule as the release check.
-one_line() {
-  local line=""
-  IFS= read -r line < "$1" || return 1
-  [ "$(($(wc -c < "$1")))" -eq "$((${#line} + 1))" ] || return 1
-  printf '%s' "$line"
-}
-
-# is_tag <text> - true when the text is a release tag v<H>.<N>: H and N in decimal digits with no
-# leading zero, and H 1 or more. Sets tag_h and tag_n. The same rule as the release check.
-is_tag() {
-  local rest
-  case "$1" in v*.*) ;; *) return 1 ;; esac
-  rest="${1#v}"
-  tag_h="${rest%%.*}" tag_n="${rest#*.}"
-  case "$tag_h" in '' | 0* | *[!0123456789]*) return 1 ;; esac
-  case "$tag_n" in '' | 0?* | *[!0123456789]*) return 1 ;; esac
-}
 
 # tag_commit <tag> - prints the commit of the tag of the starter; fails when the tag is missing.
 tag_commit() { git -C "$starter" rev-parse --verify --quiet "refs/tags/$1^{commit}"; }
@@ -220,8 +205,7 @@ if [ -n "$from_tag" ]; then
 else
   from_h=""
   if git -C "$starter" cat-file blob "$base:HARNESS_VERSION" > "$tmp/version" 2> /dev/null; then
-    from_h="$(one_line "$tmp/version")" || from_h=""
-    case "$from_h" in '' | 0* | *[!0123456789]*) from_h="" ;; esac
+    from_h="$(one_line "$tmp/version")" && is_version "$from_h" || from_h=""
   fi
 fi
 
