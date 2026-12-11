@@ -818,6 +818,32 @@ expect_same "$folders_before" "$(owner_folders)" \
 expect_text "$COPY/file-dir.txt" 'a file, changed by the owner\n' \
   "a file that the copy changed and that the target made a folder stays as it is"
 
+# --- A submodule ---------------------------------------------------------------------------------
+
+# The release v1.3 of a clone of the starter adds a submodule (mode 160000, the commit of v1.0).
+# A submodule is a conflict of the kind "type", also in a copy that equals the base, and the copy
+# does not change.
+SUBMOD="$SANDBOX/starter-submodule"
+git_q clone -q "$STARTER" "$SUBMOD"
+git_q -C "$SUBMOD" checkout -q v1.2
+put "$SUBMOD/STARTER_RELEASE" 'v1.3\n'
+notes "$SUBMOD" v1.3 accepted
+git_q -C "$SUBMOD" add -A
+git_q -C "$SUBMOD" update-index --add \
+  --cacheinfo "160000,$(git -C "$SUBMOD" rev-parse v1.0),vendor/lib"
+git_q -C "$SUBMOD" commit -q -m "v1.3: a submodule" && git_q -C "$SUBMOD" tag v1.3
+COPY="$SANDBOX/copy-submodule"
+make_copy "$COPY" v1.2
+run_update --starter "$SUBMOD" --copy "$COPY" --to v1.3
+expect_rc 1 "a submodule in the target: exit 1"
+expect_same "release v1.3 accepted
+taken STARTER_RELEASE
+added docs/releases/v1.3.md
+conflict vendor/lib type
+update: from v1.2 to v1.3: added 1, taken 1, removed 0, merged 0, conflict 1, skipped 0" "$out" \
+  "a submodule in the target: a conflict of the kind type"
+expect_no_path "$COPY/vendor" "a submodule in the target: the copy does not get it"
+
 # --- The content as git compares it -------------------------------------------------------------
 
 # A checkout with core.autocrlf writes CRLF line ends, and git sees the file as equal to its blob.
@@ -897,6 +923,31 @@ expect_last "update: could not run: the starter path 'a name.md' has whitespace,
   "a changed path with whitespace: the result line names the path"
 run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to v1.3 --plan
 expect_rc 3 "a changed path with whitespace in the plan mode: exit 3"
+
+# A release in the range with no release notes in the target, and with release notes whose line
+# 3 is not the line for the spec folders: a fault of the starter. Each is the release v1.3 of a
+# clone of the starter, on top of v1.2.
+NONOTES="$SANDBOX/starter-no-notes"
+git_q clone -q "$STARTER" "$NONOTES"
+git_q -C "$NONOTES" checkout -q v1.2
+put "$NONOTES/STARTER_RELEASE" 'v1.3\n'
+commit "$NONOTES" "v1.3: no release notes" && git_q -C "$NONOTES" tag v1.3
+run_update --starter "$NONOTES" --copy "$COPY" --to v1.3
+expect_rc 3 "a release with no release notes in the target: exit 3"
+want="update: could not run: the target v1.3 has no release notes for v1.3"
+expect_last "$want (docs/releases/v1.3.md)" \
+  "a release with no release notes in the target: the result line names the release and the file"
+BADLINE="$SANDBOX/starter-bad-line"
+git_q clone -q "$STARTER" "$BADLINE"
+git_q -C "$BADLINE" checkout -q v1.2
+put "$BADLINE/STARTER_RELEASE" 'v1.3\n'
+notes "$BADLINE" v1.3 yes
+commit "$BADLINE" "v1.3: another line 3" && git_q -C "$BADLINE" tag v1.3
+run_update --starter "$BADLINE" --copy "$COPY" --to v1.3 --plan
+expect_rc 3 "release notes with another line 3: exit 3"
+want="update: could not run: line 3 of the release notes of v1.3 in the target v1.3 is not the"
+expect_last "$want line for the spec folders" \
+  "release notes with another line 3: the result line names the release and the target"
 expect_same "$before" "$(snapshot "$COPY")" "an update that could not run writes nothing"
 
 # ------------------------------------------------------------------------------------------------
