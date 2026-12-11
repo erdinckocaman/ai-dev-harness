@@ -53,7 +53,9 @@
 # no conflict); 1 a conflict remains for the person; 2 a usage error, with the result line
 # "update: usage error: <reason>"; 3 could not run, for example no git or a failed call of git,
 # with the result line "update: could not run: <reason>". The script reads each blob that it
-# needs before its first write, so a failed call of git writes nothing.
+# needs before its first write, so a failed call of git writes nothing. A path of the base or the
+# target that differs between them and holds whitespace is could not run, before any write: the
+# starter has no such path, and a line of the report could not name it.
 #
 # The script makes no network call and asks no question. It needs git and the BSD or GNU tools,
 # and runs on bash 3.2.
@@ -211,6 +213,11 @@ blocked_folders="$nl"
 n_merge=0
 
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+  # The starter has no path with whitespace, and a line of the report could not name one.
+  case "$path" in
+    *[[:space:]]*)
+      could_not_run "the starter path '$path' has whitespace, and a report line cannot name it" ;;
+  esac
   set -- $meta
   mb="${1#:}" mt="$2" ob="$3" ot="$4"
   B=- T=-

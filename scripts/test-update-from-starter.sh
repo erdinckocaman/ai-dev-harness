@@ -393,6 +393,42 @@ expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, 
   "the plan mode with no conflict: the last line"
 expect_same "$before" "$(snapshot "$COPY")" "the plan mode with no conflict changes no file"
 
+# --- Could not run ------------------------------------------------------------------------------
+
+COPY="$SANDBOX/copy-stop"
+make_copy "$COPY" v1.0
+before="$(snapshot "$COPY")"
+
+mkdir -p "$SANDBOX/no-git"
+out="$(PATH="$SANDBOX/no-git" "$BASH" "$update" --starter "$STARTER" --copy "$COPY" --from v1.0 \
+  --to v1.1 2>&1)"
+rc=$?
+expect_rc 3 "no git on PATH: exit 3"
+expect_last "update: could not run: git is not on PATH" "no git on PATH: the result line"
+
+# A starter that lacks the blob of a path that the update takes: git cat-file fails.
+BROKEN="$SANDBOX/starter-broken"
+cp -R "$STARTER" "$BROKEN"
+oid="$(git -C "$BROKEN" rev-parse v1.1:taken.txt)"
+rm -f "$BROKEN/.git/objects/${oid:0:2}/${oid:2}"
+run_update --starter "$BROKEN" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 3 "a failed call of git: exit 3"
+expect_last "update: could not run: git cat-file failed for the blob $oid of 'taken.txt'" \
+  "a failed call of git: the result line names the call and the path"
+
+# A changed path with whitespace: a line of the report cannot name it.
+SPACED="$SANDBOX/starter-spaced"
+git_q clone -q "$STARTER" "$SPACED"
+put "$SPACED/a name.md" 'a path with a space\n'
+commit "$SPACED" "A path with a space" && git_q -C "$SPACED" tag spaced
+run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to spaced
+expect_rc 3 "a changed path with whitespace: exit 3"
+expect_last "update: could not run: the starter path 'a name.md' has whitespace, and a report line cannot name it" \
+  "a changed path with whitespace: the result line names the path"
+run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to spaced --plan
+expect_rc 3 "a changed path with whitespace in the plan mode: exit 3"
+expect_same "$before" "$(snapshot "$COPY")" "an update that could not run writes nothing"
+
 # ------------------------------------------------------------------------------------------------
 
 echo
