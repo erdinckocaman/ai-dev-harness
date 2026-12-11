@@ -66,6 +66,9 @@ export LC_ALL
 usage_line="usage: update-from-starter.sh --starter <clone> --copy <root> --from <revision>"
 usage_line="$usage_line --to <revision> [--plan]"
 usage() { echo "$usage_line" >&2; echo "update: usage error: $*"; exit 2; }
+# refuse <reason> - a stop that the person fixes in the call or in the copy: exit 2, with no usage
+# line.
+refuse() { echo "update: usage error: $*"; exit 2; }
 could_not_run() { echo "update: could not run: $*"; exit 3; }
 
 starter="" copy="" from="" to="" plan=0
@@ -92,6 +95,9 @@ done
 command -v git > /dev/null 2>&1 || could_not_run "git is not on PATH"
 # The git variables of the session name another repository; the script names its own.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/update-from-starter.XXXXXX")" ||
+  could_not_run "cannot make a temporary folder"
+trap 'rm -rf "$tmp"' EXIT
 [ -d "$copy" ] || usage "the copy '$copy' is not a folder"
 copy="$(cd "$copy" && pwd -P)" || usage "the copy '$copy' cannot be entered"
 git -C "$starter" rev-parse --git-dir > /dev/null 2>&1 ||
@@ -119,19 +125,54 @@ is_tag() {
   case "$tag_n" in '' | 0?* | *[!0123456789]*) return 1 ;; esac
 }
 
-# The release record of the copy names its release.
+# The release record of the copy names its release. A copy with no record names its from-release
+# in the call: a release tag, or a commit of the starter. A commit has the Harness version of its
+# version file; with no version file, or a file of another form, it has none, and the first
+# release of the range does not raise.
+# A copy with a record and a --from that names another commit stops: the record is the one base.
 record="$copy/STARTER_RELEASE"
-if [ -z "$from" ] && [ -f "$record" ]; then
-  from="$(one_line "$record")"
+release=""      # the release of the record
+if [ -e "$record" ] || [ -L "$record" ]; then
+  release="$(one_line "$record")" && is_tag "$release" ||
+    refuse "the release record STARTER_RELEASE of the copy is not one line with one tag v<H>.<N>" \
+      "and one newline at the end"
+  release_base="$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$release^{commit}")" ||
+    refuse "the starter has no release $release, the release of the record STARTER_RELEASE of the copy"
 fi
-base="$(git -C "$starter" rev-parse --verify --quiet "$from^{commit}")" ||
-  usage "the starter has no commit '$from'"
-target="$(git -C "$starter" rev-parse --verify --quiet "$to^{commit}")" ||
-  usage "the starter has no commit '$to'"
+if [ -n "$from" ]; then
+  if is_tag "$from" && base="$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$from^{commit}")"; then
+    :
+  else
+    base="$(git -C "$starter" rev-parse --verify --quiet "$from^{commit}")" ||
+      usage "the starter has no release or commit '$from'"
+  fi
+  [ -z "$release" ] || [ "$base" = "$release_base" ] ||
+    refuse "--from names '$from', and the release record STARTER_RELEASE of the copy names" \
+      "$release: give --from only for a copy with no record"
+elif [ -z "$release" ]; then
+  refuse "the copy has no release record STARTER_RELEASE: name the release or the commit of the" \
+    "starter that the copy came from with --from"
+fi
+[ -z "$release" ] || from="$release" base="$release_base"
+from_tag=""     # the from-release when it is a release tag; empty for a commit
+if is_tag "$from" && [ "$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$from^{commit}")" = "$base" ]; then
+  from_tag="$from" from_h="$tag_h" from_n="$tag_n"
+else
+  from_h=""
+  if git -C "$starter" cat-file blob "$base:HARNESS_VERSION" > "$tmp/version" 2> /dev/null; then
+    from_h="$(one_line "$tmp/version")" || from_h=""
+    case "$from_h" in '' | 0* | *[!0123456789]*) from_h="" ;; esac
+  fi
+fi
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/update-from-starter.XXXXXX")" ||
-  could_not_run "cannot make a temporary folder"
-trap 'rm -rf "$tmp"' EXIT
+# --- The target ---------------------------------------------------------------------------------
+
+# The target is a release tag of the starter, newer than the from-release (see "The releases in
+# the range").
+is_tag "$to" && target="$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$to^{commit}")" ||
+  refuse "the target '$to' is not a release tag of the starter: a tag v<H>.<N>"
+to_h="$tag_h" to_n="$tag_n"
+
 mkdir "$tmp/blob" || could_not_run "cannot make a temporary folder"
 
 nl='
@@ -140,21 +181,35 @@ nl='
 # --- The releases in the range ------------------------------------------------------------------
 
 # The releases in the range are the release tags of the starter that are newer than the
-# from-release and not newer than the target, in the order of H, then of N, as numbers. Each one
+# from-release and not newer than the target, in the order of H, then of N, as numbers. A release
+# tag is newer than a release tag when it comes later in that order, and newer than a commit when
+# the commit does not have it in its history. Each one
 # has its line for the spec folders of the version before, on line 3 of its release notes in the
 # target tree: no release notes file is ever deleted.
 git -C "$starter" for-each-ref --format='%(refname)' refs/tags > "$tmp/tags" ||
   could_not_run "git for-each-ref failed for the tags of the starter"
-is_tag "$from" && from_h="$tag_h" from_n="$tag_n"
-is_tag "$to" && to_h="$tag_h" to_n="$tag_n"
+merged="$nl"    # for a commit: the tags in its history, one on each line
+if [ -z "$from_tag" ]; then
+  git -C "$starter" for-each-ref --format='%(refname)' --merged "$base" refs/tags > "$tmp/merged" ||
+    could_not_run "git for-each-ref failed for the tags in the history of '$from'"
+  merged="$nl$(cat "$tmp/merged")$nl"
+fi
 range=""
 while IFS= read -r ref; do
   is_tag "${ref#refs/tags/}" || continue
-  [ "$tag_h" -gt "$from_h" ] || { [ "$tag_h" -eq "$from_h" ] && [ "$tag_n" -gt "$from_n" ]; } || continue
+  if [ -n "$from_tag" ]; then
+    [ "$tag_h" -gt "$from_h" ] || { [ "$tag_h" -eq "$from_h" ] && [ "$tag_n" -gt "$from_n" ]; } || continue
+  else
+    case "$merged" in *"$nl$ref$nl"*) continue ;; esac
+  fi
   [ "$tag_h" -lt "$to_h" ] || { [ "$tag_h" -eq "$to_h" ] && [ "$tag_n" -le "$to_n" ]; } || continue
   range="$range$tag_h $tag_n ${ref#refs/tags/}$nl"
 done < "$tmp/tags"
 range="$(printf '%s' "$range" | sort -k1,1n -k2,2n | cut -d ' ' -f 3)"
+case "$nl$range$nl" in
+  *"$nl$to$nl"*) ;;
+  *) refuse "the target $to is not newer than the from-release $from" ;;
+esac
 
 spec_line='Spec folders of the version before:'
 releases=""     # the report lines of the releases in the range

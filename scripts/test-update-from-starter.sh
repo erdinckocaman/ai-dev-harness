@@ -279,21 +279,33 @@ expect_rc 2 "a starter that is not a git repository is a usage error"
 run_update --starter "$STARTER" --copy "$SANDBOX/no-such-copy" --from v1.0 --to v1.1
 expect_rc 2 "a copy that is not a folder is a usage error"
 run_update --starter "$STARTER" --copy "$COPY" --from v0.9 --to v1.1
-expect_rc 2 "a revision that the starter does not have is a usage error"
-expect_last "update: usage error: the starter has no commit 'v0.9'" "the result line names the revision"
+expect_rc 2 "a from-release that the starter does not have is a usage error"
+expect_last "update: usage error: the starter has no release or commit 'v0.9'" "the result line names the from-release"
 expect_same "$before" "$(snapshot "$COPY")" "a usage error writes nothing"
 
-# --- The base and the target are equal ----------------------------------------------------------
+# --- The target ---------------------------------------------------------------------------------
 
-COPY="$SANDBOX/copy-equal"
-make_owner_copy "$COPY"
+# The target is a release tag of the starter that is newer than the from-release.
+COPY="$SANDBOX/copy-older"
+make_copy "$COPY" v1.1
 before="$(snapshot "$COPY")"
-run_update --starter "$STARTER" --copy "$COPY" --from v1.1 --to v1.1
-expect_rc 0 "the base equal to the target: exit 0"
-expect_lines 0 "the base equal to the target: no path line"
-expect_last "update: from v1.1 to v1.1: added 0, taken 0, removed 0, merged 0, conflict 0, skipped 0" \
-  "the last line gives the two revisions and the count of each class"
-expect_same "$before" "$(snapshot "$COPY")" "the base equal to the target: no change"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "a target equal to the from-release: exit 2"
+expect_last "update: usage error: the target v1.1 is not newer than the from-release v1.1" \
+  "a target equal to the from-release: the result line"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.0
+expect_rc 2 "a target older than the from-release: exit 2"
+expect_last "update: usage error: the target v1.0 is not newer than the from-release v1.1" \
+  "a target older than the from-release: the result line"
+for to in v2 "$PRE" v9.0; do
+  run_update --starter "$STARTER" --copy "$COPY" --to "$to"
+  expect_rc 2 "a target '$to' that is not a release tag of the starter: exit 2"
+  expect_last "update: usage error: the target '$to' is not a release tag of the starter: a tag v<H>.<N>" \
+    "a target '$to' that is not a release tag of the starter: the result line"
+done
+run_update --starter "$STARTER" --copy "$COPY" --to v1.0 --plan
+expect_rc 2 "a target that is not newer, in the plan mode: exit 2"
+expect_same "$before" "$(snapshot "$COPY")" "a target that is not newer, or not a release tag: no write"
 
 # --- The copy equals the base: the copy takes the target ------------------------------------------
 
@@ -354,17 +366,87 @@ release v1.2 accepted" "an update across two releases: one line for each release
 expect_last "update: from v1.0 to v1.2: added 9, taken 18, removed 3, merged 0, conflict 0, skipped 0" \
   "an update across two releases: the last line"
 
+# --- A copy with no release record ---------------------------------------------------------------
+
+# A copy made from a commit of the starter before the first release has no release record. The
+# call names the from-release: a release tag or a commit of the starter.
+COPY="$SANDBOX/copy-norecord"
+make_copy "$COPY" "$PRE"
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "a copy with no release record and no from-release: exit 2"
+expect_last "update: usage error: the copy has no release record STARTER_RELEASE: name the release or the commit of the starter that the copy came from with --from" \
+  "a copy with no release record and no from-release: the result line"
+expect_same "$before" "$(snapshot "$COPY")" "a copy with no release record and no from-release: no write"
+run_update --starter "$STARTER" --copy "$COPY" --from "$PRE" --to v1.1
+expect_rc 0 "a copy with no release record and a commit as the from-release: exit 0"
+expect_head "release v1.0 accepted
+release v1.1 accepted" "a commit as the from-release: the range holds each release after the commit"
+for line in "added STARTER_RELEASE" "added docs/releases/v1.0.md" "added docs/releases/v1.1.md" \
+  "taken taken.txt" "removed old/removed.txt"; do
+  expect_line "$line" "a commit as the from-release: the line '$line'"
+done
+expect_last "update: from $PRE to v1.1: added 10, taken 16, removed 3, merged 0, conflict 0, skipped 0" \
+  "a commit as the from-release: the last line names the commit"
+expect_same "$(snapshot "$REF")" "$(snapshot "$COPY")" \
+  "a commit as the from-release: the tree equals the target, with the project and the notes of the owner"
+expect_text "$COPY/STARTER_RELEASE" 'v1.1\n' "a copy with no release record gets the record of the target"
+
+run_update --starter "$STARTER" --copy "$COPY" --from v0.9 --to v1.1
+expect_rc 2 "a copy with no release record and an unknown from-release: exit 2"
+expect_last "update: usage error: the starter has no release or commit 'v0.9'" \
+  "a copy with no release record and an unknown from-release: the result line"
+
+# --- The release record and the from-release ----------------------------------------------------
+
+# set_record <copy> <text> - the copy commits a release record with this text (printf form).
+set_record() { put "$1/STARTER_RELEASE" "$2" && commit "$1" "The record $2"; }
+
+COPY="$SANDBOX/copy-record"
+make_copy "$COPY" v1.0
+set_record "$COPY" 'v1.9\n'
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "a release record that names a release the starter does not have: exit 2"
+expect_last "update: usage error: the starter has no release v1.9, the release of the record STARTER_RELEASE of the copy" \
+  "a release record that names a release the starter does not have: the result line"
+expect_same "$before" "$(snapshot "$COPY")" "an unknown release in the record: no write"
+for text in 'latest\n' 'v1.0' 'v1.0 \n' 'v1.0\nv1.1\n'; do
+  set_record "$COPY" "$text"
+  run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+  expect_rc 2 "a release record '$text': exit 2"
+  expect_last "update: usage error: the release record STARTER_RELEASE of the copy is not one line with one tag v<H>.<N> and one newline at the end" \
+    "a release record '$text': the result line"
+done
+
+COPY="$SANDBOX/copy-from"
+make_copy "$COPY" v1.0
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.1 --to v1.2
+expect_rc 2 "a from-release that differs from the release record: exit 2"
+expect_last "update: usage error: --from names 'v1.1', and the release record STARTER_RELEASE of the copy names v1.0: give --from only for a copy with no record" \
+  "a from-release that differs from the release record: the result line"
+run_update --starter "$STARTER" --copy "$COPY" --from "$PRE" --to v1.2
+expect_rc 2 "a commit as the from-release of a copy with a record: exit 2"
+expect_same "$before" "$(snapshot "$COPY")" "a from-release that differs from the record: no write"
+run_update --starter "$STARTER" --copy "$COPY" --from "$(git -C "$STARTER" rev-parse v1.0)" --to v1.1
+expect_rc 0 "a from-release that names the commit of the release of the record: exit 0"
+expect_last "update: from v1.0 to v1.1: added 8, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+  "a from-release that names the commit of the record: the last line names the release of the record"
+
 # --- The copy equals the target -----------------------------------------------------------------
 
+# A copy of v1.1 whose release record names v1.0: each path but the record equals the target.
 COPY="$SANDBOX/copy-target"
 make_copy "$COPY" v1.1
-before="$(snapshot "$COPY")"
-run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+set_record "$COPY" 'v1.0\n'
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
 expect_rc 0 "a copy equal to the target: exit 0"
-expect_lines 1 "a copy equal to the target: no path line, only the line of the release"
-expect_last "update: from v1.0 to v1.1: added 0, taken 0, removed 0, merged 0, conflict 0, skipped 0" \
+expect_lines 2 "a copy equal to the target: the line of the release, and one path line for the record"
+expect_line "taken STARTER_RELEASE" "a copy equal to the target: the record that names the base is taken"
+expect_last "update: from v1.0 to v1.1: added 0, taken 1, removed 0, merged 0, conflict 0, skipped 0" \
   "a copy equal to the target: the last line"
-expect_same "$before" "$(snapshot "$COPY")" "a copy equal to the target: no change"
+expect_same "$(snapshot "$REF")" "$(snapshot "$COPY")" "a copy equal to the target: no other change"
 
 # --- Each side changed: merges, conflicts and removed folders -------------------------------------
 
