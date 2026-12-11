@@ -93,12 +93,13 @@ expect_no_path() {
   if [ -e "$1" ] || [ -L "$1" ]; then report fail "$2" "$1 exists"; else report ok "$2"; fi
 }
 
-# snapshot <dir> - each path of the tree with its type, its mode and its content or link target.
+# snapshot <dir> - each path of the tree with its type, its content or link target, and for a
+# file the executable bit of its owner, the one bit of the mode that git records.
 snapshot() {
   (cd "$1" && find . -name .git -prune -o -print | LC_ALL=C sort | while IFS= read -r p; do
     if [ -L "$p" ]; then printf 'L %s -> %s\n' "$p" "$(readlink "$p")"
     elif [ -d "$p" ]; then printf 'D %s\n' "$p"
-    else printf 'F %s %s %s\n' "$p" "$(ls -ld "$p" | cut -c1-10)" "$(cksum < "$p")"; fi
+    else printf 'F %s %s %s\n' "$p" "$(ls -ld "$p" | cut -c4)" "$(cksum < "$p")"; fi
   done)
 }
 
