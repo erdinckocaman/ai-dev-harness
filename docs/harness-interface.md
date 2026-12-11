@@ -75,8 +75,8 @@ the Harness version goes up"). The value set:
 
 The interface check and the release check (`scripts/check-release.sh`) read this table: the
 header row as it is, the Harness version in the first column, and the value of the column
-"Accepts the spec folders of the version before". A cell of
-that column holds the value alone, with no backticks and no other text.
+"Accepts the spec folders of the version before". A cell of that column holds the value alone,
+with no backticks and no other text.
 
 ## What the Harness version covers
 

@@ -118,8 +118,8 @@ export LC_ALL
 usage_line="usage: update-from-starter.sh --starter <clone> --copy <root>"
 usage_line="$usage_line [--from <release or commit>] [--to <release>] [--plan]"
 usage() { echo "$usage_line" >&2; echo "update: usage error: $*"; exit 2; }
-# refuse <reason> - a stop that the person fixes in the call or in the copy: exit 2, with no usage
-# line.
+# refuse <reason>: exits 2 for a stop that the person fixes in the call or in the copy, with no
+# usage line.
 refuse() { echo "update: usage error: $*"; exit 2; }
 could_not_run() { echo "update: could not run: $*"; exit 3; }
 
@@ -165,7 +165,7 @@ git -C "$starter" rev-parse --git-dir > /dev/null 2>&1 ||
 
 # --- The from-release ---------------------------------------------------------------------------
 
-# tag_commit <tag> - prints the commit of the tag of the starter; fails when the tag is missing.
+# tag_commit <tag>: prints the commit of the tag of the starter; fails when the tag is missing.
 tag_commit() { git -C "$starter" rev-parse --verify --quiet "refs/tags/$1^{commit}"; }
 
 # The release record of the copy names its release. A copy with no record names its from-release
@@ -373,7 +373,7 @@ n_wr=0          # the paths to write: wr_path[i], wr_mode[i], wr_src[i]
 
 line() { lines="$lines$1$nl"; }
 
-# fetch <oid> - the blob of the starter in $tmp/blob/<oid>.
+# fetch <oid>: the blob of the starter in $tmp/blob/<oid>.
 fetch() {
   [ -f "$tmp/blob/$1" ] && return 0
   git -C "$starter" cat-file blob "$1" > "$tmp/blob/$1.part" &&
@@ -381,7 +381,7 @@ fetch() {
     could_not_run "git cat-file failed for the blob $1 of '$path'"
 }
 
-# walk <path> - reads the folders of the path in the copy, from the root down. Sets gone to the
+# walk <path>: reads the folders of the path in the copy, from the root down. Sets gone to the
 # highest folder that the copy does not have and that is a folder in the base, or blocked to the
 # first folder that the copy has as a file or a symlink, and that this update does not remove,
 # or replaced to the first folder that the copy has as a file or a symlink that this update
@@ -406,7 +406,7 @@ walk() {
   done
 }
 
-# read_copy_entry <path> - sets copy_entry to the entry of the path in the copy: "-" when the
+# read_copy_entry <path>: sets copy_entry to the entry of the path in the copy: "-" when the
 # copy does not have it, "<mode> <oid>" for a file or a symlink as git would record it, "folder"
 # for a folder, and "other" for another kind of file. A symlink is read with readlink, and never
 # followed.
@@ -464,10 +464,10 @@ holds_base_folder() {
   [ "$found" -eq "$n" ]
 }
 
-# clash <kind> - the path is a conflict of this kind, and the copy file stays as it is.
+# clash <kind>: the path is a conflict of this kind, and the copy file stays as it is.
 clash() { conflict=$((conflict + 1)); line "conflict $path $1"; }
 
-# write_later <mode> <source> - writes the path in the copy with the mode and the content of the
+# write_later <mode> <source>: writes the path in the copy with the mode and the content of the
 # source file. The source $mode_only keeps the content of the copy, and sets only the executable
 # bit of the mode.
 mode_only=""
@@ -476,7 +476,7 @@ write_later() {
   n_wr=$((n_wr + 1))
 }
 
-# is_binary <file> - git reads a file as not text when its first 8000 bytes hold a NUL byte.
+# is_binary <file>: git reads a file as not text when its first 8000 bytes hold a NUL byte.
 is_binary() {
   local all text
   all="$(($(head -c 8000 "$1" | wc -c)))"
@@ -484,7 +484,7 @@ is_binary() {
   [ "$all" -ne "$text" ]
 }
 
-# kind_of <mode> - file or symlink, as the mode of git says; another mode is other.
+# kind_of <mode>: file or symlink, as the mode of git says; another mode is other.
 kind_of() {
   case "$1" in
     100644 | 100755) echo file ;;
