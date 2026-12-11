@@ -52,7 +52,7 @@ for business logic, refactoring, and code review.
 
 | Path | What it is |
 |---|---|
-| `HARNESS_VERSION` | The Harness version of this tree: one number for an unattended caller. Its place and its form never change; `docs/harness-interface.md` states what it covers |
+| `HARNESS_VERSION` | The Harness version of this tree: one number for an unattended caller; `docs/harness-interface.md` states what it covers |
 | `kit/` | The shared kit: `WORKFLOW.md`, `scripts/` (`build`, `test`, `run-local`, `set-version`, `run-suite`, `check`), hurl conventions in `acceptance-tests/`, and the example project in `examples/projects/sample-service/`, which `new-project` copies (each Stack supplies its sample `service.env`) |
 | `stacks/` | One folder per Stack, the kind of service that the kit can build, test and check: its manifest, its `README.md` (the service shape, its keys of `service.env`, its toolchain), its operation scripts, its rules (`GUIDELINES.md`, the routing table of the Stack, and `guidelines/*.md`), its gate routes (`gate-routes.txt`), its sample repository and its tests. `stacks/CONTRACT.md` states the contract; `stacks/test-conformance.sh` tests each Stack against it. The key `STACK` in `service.env` names the Stack of a service |
 | `projects/<name>/` | One folder per service: `AGENTS.md`, `CLAUDE.md`, `service.env`, `CODEBASE.md`, `GLOSSARY.md`, `docs/adr/`, `acceptance-tests/` (only for a service whose Stack supplies `start`), `.scratch/`. The `new-project` skill creates it from a cloned repository |
@@ -63,7 +63,7 @@ for business logic, refactoring, and code review.
 | `.scratch/<feature-slug>/` | Specs and tickets for work on the harness; a service's tickets live in `projects/<name>/.scratch/` |
 | `.agents/skills/` | The skill catalog (real files): the chain `to-spec` → `to-tickets` → `implement` / `implement-spec` (with `tdd`) → `code-review` → `pr`, plus `pr-review`, `codebase-map`, `codebase-design`, `domain-modeling`, `diagnosing-bugs`, `grilling`, `grill-with-docs`, `handoff`, `writing-for-agents`; the kit skills `new-project`, `run-acceptance-tests`, `set-version` |
 | `.claude/skills/` | One symlink per skill, `<name>` → `../../.agents/skills/<name>` (ADR-0004); a new skill needs its link |
-| `hooks/` | The standards gate: `standards-gate.sh` (`pre` blocks an edit in a guarded path until the routed guidelines are read: a registered source repository, the path of `HARNESS_SOURCE_REPO`, or a linked git worktree of one; `post` records the reads) and its test `test-standards-gate.sh` |
+| `hooks/` | The standards gate: `standards-gate.sh` (`pre` blocks an edit in a guarded path until the routed guidelines are read; `post` records the reads) and its test `test-standards-gate.sh` |
 | `.claude/settings.json` | Wires the gate as Claude Code hooks: `pre` on `Write\|Edit\|MultiEdit\|NotebookEdit`, `post` on `Read\|Bash\|Grep\|Glob` |
 | `.mcp.json` | The project MCP servers: `context7`. It reads the key from the `CONTEXT7_API_KEY` environment variable; the key itself never goes into the file |
 | `scripts/` | Checks of the harness itself: `check-skills.sh` (the skill catalog), `check-stacks.sh` (each Stack folder is self-contained), `check-interface.sh` (the version file, the interface document and the callable skills are in step), and their tests `test-check-skills.sh`, `test-check-stacks.sh` and `test-check-interface.sh` |
@@ -90,5 +90,5 @@ for business logic, refactoring, and code review.
 | Updating a copy made before the Stack contract | `docs/updating-to-the-stack-contract.md` |
 | Adding a Stack | `stacks/CONTRACT.md`, section "Adding a Stack"; then run `bash scripts/check-stacks.sh` and `bash stacks/test-conformance.sh` |
 | Why an edit is blocked, which paths the gate guards, and its known limits | The header of `hooks/standards-gate.sh`; after a change run `bash hooks/test-standards-gate.sh` |
-| Checking the skill catalog after you add or edit a skill (links resolve, no foreign or unknown names) | Run `scripts/check-skills.sh`; its test is `scripts/test-check-skills.sh`. For a callable skill, also run `scripts/check-interface.sh` |
+| Checking the skill catalog after you add or edit a skill (links resolve, no foreign or unknown names) | Run `scripts/check-skills.sh`; its test is `scripts/test-check-skills.sh` |
 | An unattended caller: the Harness version, the override `HARNESS_SOURCE_REPO`, the callable skills and their result block, and when the Harness version goes up | `docs/harness-interface.md`; after a change of a part of its closed list run `bash scripts/check-interface.sh`, and after a change of the check `bash scripts/test-check-interface.sh` |
