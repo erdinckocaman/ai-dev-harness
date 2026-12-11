@@ -1,0 +1,456 @@
+#!/usr/bin/env bash
+# Tests for update-from-starter.sh, the three-way update of a copy of the starter, at its outer
+# seam: the exit status, the report and the tree of the copy.
+#
+# The test builds throwaway git repositories in a temp folder, with no network: a small starter
+# with tagged revisions, and copies made from one revision as "Use this template" makes them (one
+# first commit, with no history of the starter), each with the changes of an owner. It runs the
+# script of this tree against them. Nothing outside the temp folder is written.
+#
+# Usage: bash scripts/test-update-from-starter.sh
+# Needs git and the BSD or GNU tools; runs on bash 3.2.
+set -u
+here="$(cd "$(dirname "$0")" && pwd -P)"
+update="$here/update-from-starter.sh"
+SANDBOX="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$SANDBOX"' EXIT
+pass=0 fail=0
+umask 022
+
+# The test reads no git setting of the person who runs it, and no git variable of the session.
+export HOME="$SANDBOX/home" XDG_CONFIG_HOME="$SANDBOX/home/.config"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+mkdir -p "$HOME"
+
+git_q() {
+  git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null "$@" > /dev/null 2>&1
+}
+commit() { git_q -C "$1" add -A && git_q -C "$1" commit -q -m "$2"; }
+
+# put <file> <text> - writes the text with printf (so \n and \000 work), creating its folder.
+put() { mkdir -p "$(dirname "$1")" && printf "$2" > "$1"; }
+
+report() {
+  if [ "$1" = ok ]; then
+    pass=$((pass + 1)); printf 'ok   %s\n' "$2"
+  else
+    fail=$((fail + 1)); printf 'FAIL %s\n     %s\n' "$2" "$3"
+  fi
+}
+
+# run_update <args...> - runs the script; output in $out, exit status in $rc.
+run_update() { out="$(bash "$update" "$@" 2>&1)"; rc=$?; }
+
+expect_rc() {
+  if [ "$rc" = "$1" ]; then report ok "$2"; else report fail "$2" "exit $rc, expected $1: $out"; fi
+}
+# expect_line <line> <name> - the output has the line, whole.
+expect_line() {
+  if printf '%s\n' "$out" | grep -qxF -- "$1"; then report ok "$2"
+  else report fail "$2" "no line '$1' in: $out"; fi
+}
+expect_no_line() {
+  if printf '%s\n' "$out" | grep -qF -- "$1"; then report fail "$2" "a line has '$1': $out"
+  else report ok "$2"; fi
+}
+# expect_last <line> <name> - the last line of the output.
+expect_last() {
+  local last; last="$(printf '%s\n' "$out" | tail -n 1)"
+  if [ "$last" = "$1" ]; then report ok "$2"; else report fail "$2" "last line '$last', expected '$1'"; fi
+}
+# expect_lines <n> <name> - the count of the lines of the report before its last line.
+expect_lines() {
+  local n; n="$(($(printf '%s\n' "$out" | sed '$d' | grep -c .)))"
+  if [ "$n" = "$1" ]; then report ok "$2"; else report fail "$2" "$n lines, expected $1: $out"; fi
+}
+expect_same() {
+  if [ "$1" = "$2" ]; then report ok "$3"; else report fail "$3" "differs:
+$1
+---
+$2"; fi
+}
+# expect_text <file> <text> <name> - the file is a regular file with this text (printf form).
+expect_text() {
+  local want; want="$(printf "$2"; printf x)"
+  if [ -L "$1" ] || [ ! -f "$1" ]; then report fail "$3" "$1 is not a regular file"
+  elif [ "$(cat "$1"; printf x)" = "$want" ]; then report ok "$3"
+  else report fail "$3" "$1 holds: $(cat "$1")"; fi
+}
+expect_exec() {
+  if [ ! -L "$1" ] && [ -x "$1" ]; then report ok "$2"; else report fail "$2" "$1 is not executable"; fi
+}
+expect_not_exec() {
+  if [ -f "$1" ] && [ ! -x "$1" ]; then report ok "$2"; else report fail "$2" "$1 is executable or missing"; fi
+}
+# expect_link <path> <target> <name> - the path is a symlink to the target.
+expect_link() {
+  if [ -L "$1" ] && [ "$(readlink "$1")" = "$2" ]; then report ok "$3"
+  else report fail "$3" "$1 is not a symlink to $2"; fi
+}
+expect_no_path() {
+  if [ -e "$1" ] || [ -L "$1" ]; then report fail "$2" "$1 exists"; else report ok "$2"; fi
+}
+
+# snapshot <dir> - each path of the tree with its type, its content or link target, and for a
+# file the executable bit of its owner, the one bit of the mode that git records.
+snapshot() {
+  (cd "$1" && find . -name .git -prune -o -print | LC_ALL=C sort | while IFS= read -r p; do
+    if [ -L "$p" ]; then printf 'L %s -> %s\n' "$p" "$(readlink "$p")"
+    elif [ -d "$p" ]; then printf 'D %s\n' "$p"
+    else printf 'F %s %s %s\n' "$p" "$(ls -ld "$p" | cut -c4)" "$(cksum < "$p")"; fi
+  done)
+}
+
+# --- The starter --------------------------------------------------------------------------------
+
+# v1.0, v1.1 and v1.2 are tags of its default branch. v1.1 changes each kind of path; v1.2
+# changes two files.
+STARTER="$SANDBOX/starter"
+S="$STARTER"
+mkdir -p "$S"
+git_q -C "$S" init -q
+put "$S/STARTER_RELEASE" 'v1.0\n'
+put "$S/README.md" '# Starter\n'
+put "$S/taken.txt" 'starter text 1\n'
+put "$S/tool.sh" '#!/bin/sh\necho one\n'
+put "$S/exec-off.sh" '#!/bin/sh\necho off\n'; chmod +x "$S/exec-off.sh"
+put "$S/old/removed.txt" 'stale\n'
+put "$S/merge.md" 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n'
+put "$S/clash.md" 'alpha\nbeta\ngamma\ndelta\nepsilon\n'
+put "$S/target-removes.md" 'target removes this\n'
+put "$S/copy-removes.md" 'copy removes this\n'
+put "$S/image.bin" 'BIN\000one\n'
+put "$S/typed.txt" 'a plain file\n'
+ln -s taken.txt "$S/link"
+ln -s README.md "$S/link-taken"
+put "$S/stack-x/a.md" 'a\n'
+put "$S/stack-x/sub/b.md" 'b\n'
+put "$S/docs/guide.md" 'guide 1\n'
+put "$S/same.md" 'same 1\n'
+put "$S/owner.md" 'owner 1\n'
+put "$S/mode-a.sh" '#!/bin/sh\necho a\n'
+put "$S/mode-b.sh" '#!/bin/sh\necho b\n'
+put "$S/file-to-dir" 'a file\n'
+put "$S/starter-typed.txt" 'the starter makes this a symlink\n'
+commit "$S" "v1.0" && git_q -C "$S" tag v1.0
+
+put "$S/STARTER_RELEASE" 'v1.1\n'
+put "$S/taken.txt" 'starter text 2\n'
+put "$S/tool.sh" '#!/bin/sh\necho two\n'; chmod +x "$S/tool.sh"
+chmod -x "$S/exec-off.sh"
+put "$S/new/dir/file.md" 'new file\n'
+put "$S/new/dir/run.sh" '#!/bin/sh\necho run\n'; chmod +x "$S/new/dir/run.sh"
+ln -s new/dir/file.md "$S/newlink"
+rm -r "$S/old"
+put "$S/merge.md" 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8 starter\nline 9\nline 10\n'
+put "$S/clash.md" 'alpha\nbeta\ngamma starter\ndelta\nepsilon\n'
+rm "$S/target-removes.md"
+put "$S/copy-removes.md" 'copy removes this, the starter changed it\n'
+put "$S/both-added.md" 'starter text\n'
+put "$S/both-added-same.md" 'added by both\n'
+put "$S/image.bin" 'BIN\000two\n'
+put "$S/typed.txt" 'a plain file, changed\n'
+rm "$S/link" && ln -s README.md "$S/link"
+rm "$S/link-taken" && ln -s taken.txt "$S/link-taken"
+put "$S/stack-x/sub/b.md" 'b 2\n'
+put "$S/stack-x/c.md" 'c\n'
+put "$S/docs/guide.md" 'guide 2\n'
+put "$S/same.md" 'same 2\n'
+chmod +x "$S/mode-a.sh"
+put "$S/mode-b.sh" '#!/bin/sh\necho b two\n'
+rm "$S/file-to-dir" && put "$S/file-to-dir/inner.md" 'inner\n'
+rm "$S/starter-typed.txt" && ln -s README.md "$S/starter-typed.txt"
+commit "$S" "v1.1" && git_q -C "$S" tag v1.1
+
+put "$S/STARTER_RELEASE" 'v1.2\n'
+put "$S/README.md" '# Starter\n\nRelease 1.2.\n'
+commit "$S" "v1.2" && git_q -C "$S" tag v1.2
+
+if [ "$(git -C "$S" tag | tr '\n' ' ')" = "v1.0 v1.1 v1.2 " ]; then
+  report ok "the starter has the tags v1.0, v1.1 and v1.2"
+else
+  report fail "the starter has the tags v1.0, v1.1 and v1.2" "$(git -C "$S" tag)"
+fi
+
+# --- The copies ---------------------------------------------------------------------------------
+
+# A folder outside each copy: the targets of the owner's symlinks. The script never writes here.
+OUTSIDE="$SANDBOX/outside"
+put "$OUTSIDE/docs/guide.md" 'the owner guide\n'
+put "$OUTSIDE/typed-target.txt" 'outside text\n'
+
+# make_copy <dir> <revision> - a copy as "Use this template" makes it: the tree of the revision,
+# with one first commit and no history of the starter. It gets a project folder and a file of
+# the owner, which the starter does not have.
+make_copy() {
+  rm -rf "$1" && mkdir -p "$1"
+  git -C "$STARTER" archive "$2" | tar -x -C "$1"
+  git_q -C "$1" init -q
+  commit "$1" "Initial commit"
+  put "$1/projects/billing/AGENTS.md" '# billing\n'
+  put "$1/own-notes.md" 'the notes of the owner\n'
+  commit "$1" "Add a project and notes"
+}
+
+# make_owner_copy <dir> - a copy of v1.0 with each change of an owner that the cases need.
+make_owner_copy() {
+  local c="$1"
+  make_copy "$c" v1.0
+  put "$c/merge.md" 'line 1\nline 2 owner\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n'
+  put "$c/clash.md" 'alpha\nbeta\ngamma owner\ndelta\nepsilon\n'
+  put "$c/target-removes.md" 'target removes this, the owner changed it\n'
+  rm "$c/copy-removes.md"
+  put "$c/both-added.md" 'owner text\n'
+  put "$c/both-added-same.md" 'added by both\n'
+  put "$c/image.bin" 'BIN\000owner\n'
+  rm "$c/typed.txt" && ln -s "$OUTSIDE/typed-target.txt" "$c/typed.txt"
+  rm "$c/link" && ln -s merge.md "$c/link"
+  rm -r "$c/stack-x"
+  rm -r "$c/docs" && ln -s "$OUTSIDE/docs" "$c/docs"
+  put "$c/same.md" 'same 2\n'
+  put "$c/owner.md" 'owner 2\n'
+  put "$c/mode-a.sh" '#!/bin/sh\necho a owner\n'
+  chmod +x "$c/mode-b.sh"
+  put "$c/starter-typed.txt" 'the owner changed this\n'
+  commit "$c" "The changes of the owner"
+}
+
+# --- Usage errors -------------------------------------------------------------------------------
+
+COPY="$SANDBOX/copy-usage"
+make_copy "$COPY" v1.0
+before="$(snapshot "$COPY")"
+run_update
+expect_rc 2 "no argument is a usage error"
+expect_last "update: usage error: --starter is missing" "the result line names the missing argument"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0
+expect_rc 2 "no --to is a usage error"
+expect_last "update: usage error: --to is missing" "the result line names --to"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to
+expect_rc 2 "an option with no value is a usage error"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --fast
+expect_rc 2 "an unknown argument is a usage error"
+expect_last "update: usage error: unknown argument '--fast'" "the result line names the unknown argument"
+run_update --starter "$SANDBOX/outside" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 2 "a starter that is not a git repository is a usage error"
+run_update --starter "$STARTER" --copy "$SANDBOX/no-such-copy" --from v1.0 --to v1.1
+expect_rc 2 "a copy that is not a folder is a usage error"
+run_update --starter "$STARTER" --copy "$COPY" --from v0.9 --to v1.1
+expect_rc 2 "a revision that the starter does not have is a usage error"
+expect_last "update: usage error: the starter has no commit 'v0.9'" "the result line names the revision"
+expect_same "$before" "$(snapshot "$COPY")" "a usage error writes nothing"
+
+# --- The base and the target are equal ----------------------------------------------------------
+
+COPY="$SANDBOX/copy-equal"
+make_owner_copy "$COPY"
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.1 --to v1.1
+expect_rc 0 "the base equal to the target: exit 0"
+expect_lines 0 "the base equal to the target: no path line"
+expect_last "update: from v1.1 to v1.1: added 0, taken 0, removed 0, merged 0, conflict 0, skipped 0" \
+  "the last line gives the two revisions and the count of each class"
+expect_same "$before" "$(snapshot "$COPY")" "the base equal to the target: no change"
+
+# --- The copy equals the base: the copy takes the target ------------------------------------------
+
+COPY="$SANDBOX/copy-clean"
+make_copy "$COPY" v1.0
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 0 "a copy equal to the base: exit 0"
+for line in "added both-added-same.md" "added both-added.md" "added file-to-dir/inner.md" \
+  "added new/dir/file.md" "added new/dir/run.sh" "added newlink" "added stack-x/c.md" \
+  "taken STARTER_RELEASE" "taken clash.md" "taken copy-removes.md" "taken docs/guide.md" \
+  "taken exec-off.sh" "taken image.bin" "taken link" "taken link-taken" "taken merge.md" \
+  "taken mode-a.sh" "taken mode-b.sh" "taken same.md" "taken stack-x/sub/b.md" "taken taken.txt" \
+  "taken tool.sh" "taken typed.txt" "taken starter-typed.txt" "removed file-to-dir" "removed old/removed.txt" \
+  "removed target-removes.md"; do
+  expect_line "$line" "a copy equal to the base: the line '$line'"
+done
+expect_lines 27 "a copy equal to the base: one line for each changed path"
+expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+  "a copy equal to the base: the last line"
+REF="$SANDBOX/ref-v1.1"
+make_copy "$REF" v1.1
+expect_same "$(snapshot "$REF")" "$(snapshot "$COPY")" \
+  "a copy equal to the base: the tree equals the target, with the project and the notes of the owner"
+expect_text "$COPY/taken.txt" 'starter text 2\n' "a taken file has the content of the target"
+expect_exec "$COPY/tool.sh" "a taken file gets the executable bit of the target"
+expect_not_exec "$COPY/exec-off.sh" "a taken file loses the executable bit that the target dropped"
+expect_exec "$COPY/new/dir/run.sh" "an added file has the executable bit of the target"
+expect_link "$COPY/newlink" new/dir/file.md "an added symlink is a symlink"
+expect_link "$COPY/link-taken" taken.txt "a taken symlink is a symlink to the target of the target"
+expect_link "$COPY/starter-typed.txt" README.md "a file that the target made a symlink is a symlink"
+expect_no_path "$COPY/old" "the folder of a removed file goes when it is empty"
+expect_text "$COPY/file-to-dir/inner.md" 'inner\n' "a file that the target made a folder is a folder"
+expect_text "$COPY/STARTER_RELEASE" 'v1.1\n' "the release record takes the target"
+
+run_update --starter "$STARTER" --copy "$COPY" --from v1.1 --to v1.2
+expect_rc 0 "the next update of the same copy: exit 0"
+expect_line "taken STARTER_RELEASE" "the next update takes the release record"
+expect_line "taken README.md" "the next update takes the changed file"
+expect_last "update: from v1.1 to v1.2: added 0, taken 2, removed 0, merged 0, conflict 0, skipped 0" \
+  "the next update: the last line"
+expect_text "$COPY/STARTER_RELEASE" 'v1.2\n' "the release record names the newer target"
+
+# --- The copy equals the target -----------------------------------------------------------------
+
+COPY="$SANDBOX/copy-target"
+make_copy "$COPY" v1.1
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 0 "a copy equal to the target: exit 0"
+expect_lines 0 "a copy equal to the target: no path line"
+expect_last "update: from v1.0 to v1.1: added 0, taken 0, removed 0, merged 0, conflict 0, skipped 0" \
+  "a copy equal to the target: the last line"
+expect_same "$before" "$(snapshot "$COPY")" "a copy equal to the target: no change"
+
+# --- Each side changed: merges, conflicts and removed folders -------------------------------------
+
+COPY="$SANDBOX/copy-owner"
+make_owner_copy "$COPY"
+outside_before="$(snapshot "$OUTSIDE")"
+own_before="$(cat "$COPY/projects/billing/AGENTS.md" "$COPY/own-notes.md")"
+image_before="$(cksum < "$COPY/image.bin")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+owner_report="$out"
+expect_rc 1 "a conflict remains: exit 1"
+for line in "taken STARTER_RELEASE" "taken taken.txt" "taken tool.sh" "taken exec-off.sh" \
+  "taken link-taken" "added new/dir/file.md" "added new/dir/run.sh" "added newlink" \
+  "added file-to-dir/inner.md" "removed old/removed.txt" "removed file-to-dir" "merged merge.md" \
+  "merged mode-a.sh" "merged mode-b.sh" "conflict clash.md content" \
+  "conflict target-removes.md removed-in-target" "conflict copy-removes.md removed-in-copy" \
+  "conflict both-added.md both-added" "conflict image.bin binary" "conflict typed.txt type" \
+  "conflict link symlink" "conflict starter-typed.txt type" "conflict docs type" "skipped stack-x/"; do
+  expect_line "$line" "the update of an owner's copy: the line '$line'"
+done
+expect_lines 24 "the update of an owner's copy: one line for each path it changed or could not change"
+expect_last "update: from v1.0 to v1.1: added 4, taken 5, removed 2, merged 3, conflict 9, skipped 1" \
+  "the update of an owner's copy: the last line"
+expect_no_line "same.md" "a path that both sides changed in the same way has no line"
+expect_no_line "owner.md" "a path that only the copy changed has no line"
+
+expect_text "$COPY/merge.md" \
+  'line 1\nline 2 owner\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8 starter\nline 9\nline 10\n' \
+  "changes of both sides in different lines are merged"
+expect_text "$COPY/clash.md" \
+  'alpha\nbeta\n<<<<<<< copy\ngamma owner\n||||||| starter v1.0\ngamma\n=======\ngamma starter\n>>>>>>> starter v1.1\ndelta\nepsilon\n' \
+  "changes of both sides in the same line give the markers in diff3 form, with the labels"
+expect_text "$COPY/target-removes.md" 'target removes this, the owner changed it\n' \
+  "a file that the target removed and the copy changed stays as it is"
+expect_no_path "$COPY/copy-removes.md" "a file that the copy removed and the target changed stays removed"
+expect_text "$COPY/both-added.md" 'owner text\n' "a file that both added stays as the copy has it"
+expect_text "$COPY/both-added-same.md" 'added by both\n' "a file that both added in the same way stays"
+expect_same "$image_before" "$(cksum < "$COPY/image.bin")" "a file that is not text stays as it is"
+expect_link "$COPY/typed.txt" "$OUTSIDE/typed-target.txt" "a path that the copy made a symlink stays as it is"
+expect_text "$COPY/starter-typed.txt" 'the owner changed this\n' \
+  "a file that the target made a symlink and the copy changed stays as it is"
+expect_link "$COPY/link" merge.md "a symlink that both sides changed stays as it is"
+expect_link "$COPY/docs" "$OUTSIDE/docs" "a folder that the copy made a symlink stays a symlink"
+expect_same "$outside_before" "$(snapshot "$OUTSIDE")" "the script follows no symlink of the copy"
+expect_no_path "$COPY/stack-x" "a folder that the copy removed stays removed"
+expect_text "$COPY/same.md" 'same 2\n' "a file that both changed in the same way keeps its content"
+expect_text "$COPY/owner.md" 'owner 2\n' "a file that only the copy changed keeps its content"
+expect_text "$COPY/mode-a.sh" '#!/bin/sh\necho a owner\n' \
+  "the content that only the copy changed stays, also when the target changed the mode"
+expect_exec "$COPY/mode-a.sh" "the executable bit that only the target changed is taken"
+expect_text "$COPY/mode-b.sh" '#!/bin/sh\necho b two\n' \
+  "the content that only the target changed is taken, also when the copy changed the mode"
+expect_exec "$COPY/mode-b.sh" "the executable bit that only the copy changed stays"
+expect_text "$COPY/taken.txt" 'starter text 2\n' "a file that only the starter changed is taken"
+expect_exec "$COPY/tool.sh" "a file that only the starter changed gets the executable bit of the target"
+expect_link "$COPY/newlink" new/dir/file.md "a new symlink is added as a symlink"
+expect_no_path "$COPY/old/removed.txt" "a file that the starter removed and the copy did not change is removed"
+expect_text "$COPY/STARTER_RELEASE" 'v1.1\n' "the release record that the copy did not edit takes the target"
+expect_same "$own_before" "$(cat "$COPY/projects/billing/AGENTS.md" "$COPY/own-notes.md")" \
+  "a project folder and a file that only the copy has do not change"
+if git -C "$COPY" status --porcelain | grep -q 'projects/\|own-notes'; then
+  report fail "git sees no change of the project folder and of the notes" "$(git -C "$COPY" status --porcelain)"
+else
+  report ok "git sees no change of the project folder and of the notes"
+fi
+
+# --- The content as git compares it -------------------------------------------------------------
+
+# A checkout with core.autocrlf writes CRLF line ends, and git sees the file as equal to its blob.
+# The script compares as git does, so the file is taken, and is no merge or conflict.
+COPY="$SANDBOX/copy-crlf"
+make_copy "$COPY" v1.0
+git -C "$COPY" config core.autocrlf true
+put "$COPY/taken.txt" 'starter text 1\r\n'
+if git -C "$COPY" diff --quiet; then
+  report ok "git sees the copy file with CRLF as equal to its blob"
+else
+  report fail "git sees the copy file with CRLF as equal to its blob" "$(git -C "$COPY" diff)"
+fi
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 0 "a file that git sees as equal to the base: exit 0"
+expect_line "taken taken.txt" "a file that git sees as equal to the base is taken"
+expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+  "a file that git sees as equal to the base: the last line, with no warning of git before it"
+
+# --- The plan mode ------------------------------------------------------------------------------
+
+COPY="$SANDBOX/copy-plan"
+make_owner_copy "$COPY"
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --plan
+expect_rc 1 "the plan mode with a conflict in the plan: exit 1"
+expect_same "$owner_report" "$out" "the plan mode prints the report that the update of the same copy gives"
+expect_same "$before" "$(snapshot "$COPY")" "the plan mode changes no file"
+plan_report="$out"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+expect_same "$plan_report" "$out" "the update after the plan prints the report of the plan"
+
+COPY="$SANDBOX/copy-plan-clean"
+make_copy "$COPY" v1.0
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --plan
+expect_rc 0 "the plan mode with no conflict in the plan: exit 0"
+expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+  "the plan mode with no conflict: the last line"
+expect_same "$before" "$(snapshot "$COPY")" "the plan mode with no conflict changes no file"
+
+# --- Could not run ------------------------------------------------------------------------------
+
+COPY="$SANDBOX/copy-stop"
+make_copy "$COPY" v1.0
+before="$(snapshot "$COPY")"
+
+mkdir -p "$SANDBOX/no-git"
+out="$(PATH="$SANDBOX/no-git" "$BASH" "$update" --starter "$STARTER" --copy "$COPY" --from v1.0 \
+  --to v1.1 2>&1)"
+rc=$?
+expect_rc 3 "no git on PATH: exit 3"
+expect_last "update: could not run: git is not on PATH" "no git on PATH: the result line"
+
+# A starter that lacks the blob of a path that the update takes: git cat-file fails.
+BROKEN="$SANDBOX/starter-broken"
+cp -R "$STARTER" "$BROKEN"
+oid="$(git -C "$BROKEN" rev-parse v1.1:taken.txt)"
+rm -f "$BROKEN/.git/objects/${oid:0:2}/${oid:2}"
+run_update --starter "$BROKEN" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 3 "a failed call of git: exit 3"
+expect_last "update: could not run: git cat-file failed for the blob $oid of 'taken.txt'" \
+  "a failed call of git: the result line names the call and the path"
+
+# A changed path with whitespace: a line of the report cannot name it.
+SPACED="$SANDBOX/starter-spaced"
+git_q clone -q "$STARTER" "$SPACED"
+put "$SPACED/a name.md" 'a path with a space\n'
+commit "$SPACED" "A path with a space" && git_q -C "$SPACED" tag spaced
+run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to spaced
+expect_rc 3 "a changed path with whitespace: exit 3"
+expect_last "update: could not run: the starter path 'a name.md' has whitespace, and a report line cannot name it" \
+  "a changed path with whitespace: the result line names the path"
+run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to spaced --plan
+expect_rc 3 "a changed path with whitespace in the plan mode: exit 3"
+expect_same "$before" "$(snapshot "$COPY")" "an update that could not run writes nothing"
+
+# ------------------------------------------------------------------------------------------------
+
+echo
+echo "update-from-starter: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

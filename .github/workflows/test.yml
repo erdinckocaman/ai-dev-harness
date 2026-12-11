@@ -13,8 +13,10 @@
 #
 # The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders,
 # the routes, and the interface check (the version file, the interface document and the callable
-# skills are in step). Every test step runs, also after a failed one, so one run reports every
-# failing script; one failure fails the job.
+# skills are in step). The step "Update script" runs the test of scripts/update-from-starter.sh,
+# the three-way update of a copy of the starter, on throwaway git repositories with no network.
+# Every test step runs, also after a failed one, so one run reports every failing script; one
+# failure fails the job.
 name: test
 
 on:
@@ -76,6 +78,10 @@ jobs:
       - name: Interface check
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-check-interface.sh
+
+      - name: Update script
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-update-from-starter.sh
 
       - name: Data checks
         if: ${{ !cancelled() }}
@@ -179,6 +185,10 @@ jobs:
       - name: Interface check
         if: ${{ !cancelled() }}
         run: bash scripts/test-check-interface.sh
+
+      - name: Update script
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-update-from-starter.sh
 
       - name: Data checks
         if: ${{ !cancelled() }}
