@@ -124,8 +124,6 @@ is callable.
     start, in the source checkout for a service and in the harness for work on the harness. The
     skill creates no integration branch, and switches to no other branch there. A detached
     `HEAD` is no branch: the skill stops.
-  - With no `--on-current-branch`, the skill creates the integration branch with the name of the
-    spec folder, or goes on with it when it exists from an earlier start.
   - In each mode, a ticket gets `Status: done` with its merge commit when its work is merged
     into the integration branch, in a commit of its own in the harness. A start works only the
     tickets with no terminal state. With no option, the skill reviews and fixes.

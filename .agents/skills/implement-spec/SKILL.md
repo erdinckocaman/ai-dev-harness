@@ -44,7 +44,7 @@ The integration branch and the branch of each ticket are in the code repository.
 
 3. Check out the integration branch in the code repository:
    - With `--on-current-branch`, the integration branch is the branch that is checked out there at the start. Create no integration branch, and switch to no other branch there. A detached `HEAD` is no branch: stop.
-   - With no `--on-current-branch`, create the integration branch from the branch that is checked out, with the name of the spec folder (its `<feature-slug>`), and check it out. When the branch exists from an earlier start, check it out and go on with it.
+   - With no `--on-current-branch`, create the integration branch from the branch that is checked out, with the name that the user gives, else the name of the spec folder (its `<feature-slug>`), and check it out. When the branch exists from an earlier start, check it out and go on with it: a new start goes on from the tickets that the earlier start closed.
 
    If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
 
@@ -60,7 +60,7 @@ The integration branch and the branch of each ticket are in the code repository.
    - merges the integration branch tip into its own branch before reporting done
 
 5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**, and close the ticket at its merge. The merger subagent:
-   1. merges the branch of the ticket into the integration branch with `--no-ff`, so that the ticket has its own merge commit;
+   1. merges the branch of the ticket into the integration branch with `--no-ff`, so that the ticket has its own merge commit for its close;
    2. changes the state in the `Status:` line of the ticket to `done — <short hash of the merge commit>`, and keeps the markup of the line;
    3. commits that change alone, in the harness, on the branch that is checked out there. For work on the harness, this is the integration branch.
 
