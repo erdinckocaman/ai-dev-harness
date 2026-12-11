@@ -19,7 +19,11 @@ conflict. The run ends on a new branch with no commit, for the person to review.
 - **The update script** is `<clone>/scripts/update-from-starter.sh`, from the clone at the
   target release. It compares three trees (the starter at the from-release, the starter at the
   target, and the copy), writes each change, and prints one report line for each path that it
-  changes or cannot change. Its header comment states each rule, line and stop in full.
+  changes or cannot change. Its header comment is the one home of the rules, the line forms, the
+  classes, the conflict kinds, the stops and the exit statuses.
+- **The copy page** is `<clone>/docs/updating-from-the-starter.md`. Its section "Resolving a
+  conflict" holds the steps that resolve each kind of conflict: both sides, the markers, the
+  copy side and the target side.
 
 Paths in this file start at the root of the copy. Run each command from there. These rules hold
 for the whole run:
@@ -30,7 +34,7 @@ for the whole run:
   be older, or missing.
 - **The person decides each conflict.** You show both sides and propose a resolution.
 - **The release record names the target at the end.** The update script writes it. When it is a
-  conflict, write the target's record: one line with the target tag, and a newline.
+  conflict, take the target side.
 - **At each end of the run, also at a stop, delete the temporary folder of step 2.**
 
 ## Arguments
@@ -55,15 +59,16 @@ form above.
 ## The exit statuses of the update script
 
 Each run of the update script, in the plan mode (step 4) and in the update (step 6), ends on one
-exit status and one last line. Act on them the same way in each step:
+exit status and one last line. The header comment of the script states what each one means. Act
+on them the same way in each step:
 
 | Exit | Last line | Action |
 |---|---|---|
-| 0 | `update: from <from> to <to>: ...` | No conflict. Go on to the next step. |
-| 1 | `update: from <from> to <to>: ...` | Each `conflict` line is for the person. After the plan, show them in step 5; after the update, resolve each one in step 6. |
-| 1 | `update: stopped: ...` | Nothing is written. A release in the range does not accept the spec folders of the version before, and each `open` line names an open spec folder of the copy. Show these lines and the release notes of each `not accepted` release. The person completes or cancels each open spec folder (`docs/agents/issue-tracker.md`), then starts the skill again. End the run. |
-| 2 | `update: usage error: <reason>` | Nothing is written. Act on the reason (below). |
-| 3 | `update: could not run: <reason>` | Give the person the line, and end the run. After the update, a failed write can leave the writes before it: show `git status --short`, and let the person decide whether to undo them (the tree was clean at step 1, so `git reset --hard` and `git clean -fd` on the update branch undo them). |
+| 0 | `update: from <from> to <to>: ...` | Go on to the next step. |
+| 1 | `update: from <from> to <to>: ...` | After the plan, show each `conflict` line in step 5; after the update, resolve each one in step 6. |
+| 1 | `update: stopped: ...` | Show the `open` lines, and the release notes of each `not accepted` release. The person completes or cancels each open spec folder (`docs/agents/issue-tracker.md`), then starts the skill again. End the run. |
+| 2 | `update: usage error: <reason>` | Act on the reason (below). |
+| 3 | `update: could not run: <reason>` | Give the person the line, and end the run. After the update, show `git status --short`, and let the person decide whether to undo the writes before the fault (the tree was clean at step 1, so `git reset --hard` and `git clean -fd` on the update branch undo them). |
 
 The reasons of exit 2:
 
@@ -175,13 +180,10 @@ line `update: from <from> to <to>: ...`.
 Show the person, in one message:
 
 - the from-release, the target, and the name of the branch `update-to-<to>`;
-- the last line of the plan, and each line of the report, by class:
-  - `added`, `taken`, `removed`: a path that the copy did not change takes the starter change;
-  - `merged`: each side changed the path, and the update script combines both changes;
-  - `skipped <folder>/`: a folder that the copy removed stays removed;
-  - `conflict <path> <kind>`: for the person, in step 6;
-  - a path that only the copy has (the project folders, the tickets, the owner's own files) has
-    no line: the update never writes it;
+- the last line of the plan, and each line of the report, grouped by class, with what the class
+  means (the header comment of the script). Each `conflict` line is for the person, in step 6.
+  Say that a path that only the copy has (the project folders, the tickets, the owner's own
+  files) has no line, because the update never writes it;
 - for each `release` line, in their order, the release notes `docs/releases/<tag>.md` of the
   clone: the line for the spec folders, "What changed" and "Update steps by hand". A release that
   raises the Harness version (a new H, with N at 0) affects each unattended caller of the copy:
@@ -202,10 +204,10 @@ bash "<clone>/scripts/update-from-starter.sh" --starter "<clone>" --copy . \
 ```
 
 The report equals the plan of step 4. When it differs, show the difference to the person before
-you go on. Then take each `conflict` line, in the order of the report:
+you go on. Then take each `conflict` line, in the order of the report, with the steps of the
+section "Resolving a conflict" of the copy page:
 
-1. **Show both sides.** The starter side: `git -C <clone> diff <from> <to> -- <path>`. The copy
-   side: `git -C <clone> show <from>:<path> | diff -u - <path>`. `<from>` is the release of the
+1. **Show both sides,** with the commands of that section. `<from>` is the release of the
    record, or the `--from` of step 3.
 2. **Propose a resolution, with its reason.** In a file of the standards, the routes or the check
    values, propose the owner's content, and name the starter change that it leaves out, so that
@@ -215,27 +217,8 @@ you go on. Then take each `conflict` line, in the order of the report:
    `stacks/<stack>/gate-routes.txt`, `stacks/<stack>/checks/`. In each other file, propose the
    content that keeps the owner's change and takes the starter change; when the two cannot be
    combined, name the side that you propose, and why.
-3. **Wait for the person's decision, and write it.**
-
-The kind of the conflict tells what the copy holds:
-
-- `content`: each side changed the same lines of a text file. The file holds the markers in
-  diff3 form: the copy side after `<<<<<<< copy`, the base after `||||||| starter <from>`, the
-  target after `=======`, up to `>>>>>>> starter <to>`. Replace each block with the decided text;
-  then `grep -nF -e '<<<<<<< copy' -e '>>>>>>> starter ' <path>` prints nothing.
-- `binary`, `symlink`, `both-added`, `type`: the copy file stays as it was before the update.
-  The decision keeps it, or takes the target side.
-- `removed-in-target`: the target removed a path that the copy changed. The decision keeps the
-  copy file, or removes it.
-- `removed-in-copy`: the copy removed a path that the target changed. The decision leaves it
-  removed, or takes the target side.
-
-To take the target side of a path, read its mode with `git -C <clone> ls-tree <to> -- <path>`.
-For `100644` and `100755`, write the output of `git -C <clone> show <to>:<path>` to the path, and
-for `100755` set the executable bit. For `120000`, make a symlink whose target is that output.
-For a folder (`040000`), take each file below it the same way. To keep the copy side of a
-`content` conflict as a whole, run `git checkout HEAD -- <path>`: the run makes no commit, so
-`HEAD` holds the copy as it was before the update.
+3. **Wait for the person's decision, and write it** with the steps of that section for the kind
+   of the conflict.
 
 This step is complete when each `conflict` line has the person's decision written in the copy.
 

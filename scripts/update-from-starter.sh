@@ -105,7 +105,8 @@
 # with the result line "update: usage error: <reason>"; 3 could not run, for example no git, a
 # failed call of git, or a fault of the starter, with the result line "update: could not run:
 # <reason>". On exit 2 and 3 there is no report. The script reads each blob that it needs before
-# its first write, so a failed call of git writes nothing. A path of the base or the target that
+# its first write, so a failed call of git writes nothing; a failed write of the file system is
+# exit 3 too, and can leave the writes before it. A path of the base or the target that
 # differs between them and holds whitespace is could not run, before any write: the starter has
 # no such path, and a line of the report could not name it.
 #
