@@ -25,14 +25,16 @@
 #                  session is guarded at the next edit. git lists the main
 #                  worktree and each linked worktree of the repository: when a
 #                  guarded path is itself a linked worktree, the gate guards the
-#                  main worktree and each other linked worktree too. Only a path
-#                  that is the top folder of a git work tree (it holds .git) is
-#                  asked: a folder in a git repository does not make the gate
-#                  guard the enclosing repository. A path that is not a git
-#                  repository, a git that fails, and no git on PATH give no
-#                  worktree: the gate still guards the path itself, as before,
-#                  with no error message.
-#                  registered_repos holds the one list of the guarded paths.
+#                  main worktree and each other linked worktree too. A guarded
+#                  path that is a folder below the top folder of a git work tree
+#                  gives the same folder in each worktree of that repository:
+#                  the gate never guards the rest of the enclosing repository.
+#                  git is asked only when the path, or a folder above it, holds
+#                  .git. A path that is not a git repository and is in none, a
+#                  git that fails, and no git on PATH give no worktree: the gate
+#                  still guards the path itself, as before, with no error
+#                  message.
+#                  guarded_paths holds the one list of the guarded paths.
 #   Routes         The common routes, standards/gate-routes.txt, plus the routes
 #                  of the Stack of each Service whose guarded path holds the
 #                  edited path: stacks/<stack>/gate-routes.txt, where <stack> is
@@ -229,13 +231,14 @@ reads_file_for() {
 }
 
 # The guarded paths, in one place. One line per form of each guarded path:
-# <project><TAB><path><TAB><origin><TAB><of>. The guarded repositories are the SOURCE_REPO of
-# each project (origin SOURCE_REPO) and the path of the override (origin HARNESS_SOURCE_REPO),
-# with the project that it names; <of> is '-' for them. Each git worktree of a guarded
-# repository gets the project and the origin of that repository, and <of> is the path of the
+# <project><TAB><path><TAB><origin><TAB><worktree_of>. The guarded repositories are the
+# SOURCE_REPO of each project (origin SOURCE_REPO) and the path of the override (origin
+# HARNESS_SOURCE_REPO), with the project that it names; <worktree_of> is '-' for them. Each
+# path in a git worktree gets the project and the origin of its guarded repository, and
+# <worktree_of> is the path of the
 # repository. The override only adds lines: it removes none. The function runs in a subshell:
 # repo_forms changes the working directory.
-registered_repos() (
+guarded_paths() (
   local env dir name repo
   for env in "$PROJECTS"/*/service.env; do
     [ -f "$env" ] || continue
@@ -254,41 +257,65 @@ registered_repos() (
   fi
 )
 
-# repo_forms <project> <path> <origin> [<of>]: the lines of one guarded path. Both the path
+# repo_forms <project> <path> <origin> [<worktree_of>]: the lines of one guarded path. Both the path
 # as written (normalized) and its physical form are listed, so an edit through a symlink and
 # an edit to the real path both match. A path that is not a folder, or that cd cannot enter,
-# is listed as written. <of> is '-' when it is not given. The forms come from cd and $PWD,
+# is listed as written. <worktree_of> is '-' when it is not given. The forms come from cd and $PWD,
 # with no subshell, so that a worktree adds no process. Each path is absolute. The caller
 # runs in a subshell, so the change of the working directory stays there.
 repo_forms() {
-  local logical physical of="${4:--}"
+  local logical physical worktree_of="${4:--}"
   if [ -d "$2" ] && cd "$2" 2>/dev/null; then
     logical="$PWD"
     cd -P . 2>/dev/null && physical="$PWD" || physical="$logical"
-    printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$1" "$logical" "$3" "$of" "$1" "$physical" "$3" "$of"
+    printf '%s\t%s\t%s\t%s\n%s\t%s\t%s\t%s\n' "$1" "$logical" "$3" "$worktree_of" "$1" "$physical" "$3" "$worktree_of"
   else
-    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$of"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$worktree_of"
   fi
 }
 
-# repo_worktrees <project> <path> <origin>: the lines of each git worktree of one guarded
-# repository, from git at each call. git lists the main worktree and each linked worktree of
-# the repository, also the path itself. Only a path that holds .git (a folder for a main
-# worktree, a file for a linked worktree) is asked, so a folder in a git repository never
-# makes the gate guard the enclosing repository. A git variable of the session (GIT_DIR and
-# others) could name another repository, so the call drops them. A path that is not a git
-# repository, a git that fails, and no git on PATH give no line and no message.
+# repo_worktrees <project> <path> <origin>: the lines of the guarded path in each git worktree
+# of its repository, from git at each call. git lists the main worktree and each linked
+# worktree of the repository, also the one that holds the path. A path that is the top folder
+# of its worktree gives each worktree. A path in a folder below the top folder gives the same
+# folder in each worktree, and never the rest of the enclosing repository. git is asked only
+# when the path, or a folder above it, holds .git (a folder for a main worktree, a file for a
+# linked worktree): the walk up starts no process. A git variable of the session (GIT_DIR and
+# others) could name another repository, so the call drops them. A path that is in no git
+# repository, a git that fails, and no git on PATH give no line and no message. The caller
+# runs in a subshell, so the change of the working directory stays there.
 repo_worktrees() {
-  local list line
-  [ -e "$2/.git" ] || return 0
+  local physical dir list line worktrees="" top="" top_physical="" folder
+  [ -d "$2" ] && cd "$2" 2>/dev/null && cd -P . 2>/dev/null || return 0
+  physical="$PWD"
+  dir="${physical%/}"
+  until [ -e "$dir/.git" ]; do
+    [ -n "$dir" ] || return 0
+    dir="${dir%/*}"
+  done
   list="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
-    git -C "$2" worktree list --porcelain 2>/dev/null)" || return 0
+    git -C "$physical" worktree list --porcelain 2>/dev/null)" || return 0
+  # The worktree that holds the path is the longest listed path above it, in its physical form.
   while IFS= read -r line; do
     case "$line" in
-      "worktree /"*) repo_forms "$1" "${line#worktree }" "$3" "$2" ;;
+      "worktree /"*) ;;
+      *) continue ;;
+    esac
+    line="${line#worktree }"
+    worktrees="${worktrees}${line}"$'\n'
+    cd "$line" 2>/dev/null && cd -P . 2>/dev/null || continue
+    case "$physical/" in
+      "${PWD%/}/"*) [ "${#PWD}" -le "${#top_physical}" ] || { top="$line"; top_physical="$PWD"; } ;;
     esac
   done <<EOF
 $list
+EOF
+  [ -n "$top" ] || return 0
+  folder="${physical#"${top_physical%/}"}"
+  while IFS= read -r line; do
+    [ -z "$line" ] || repo_forms "$1" "$line$folder" "$3" "$2"
+  done <<EOF
+$worktrees
 EOF
 }
 
@@ -530,38 +557,49 @@ override_line() {
   fi
 }
 
-# hit_lines: the lines of a block message that say how the gate guards the edited path, from
-# the hits that pre_main found. An edit in a guarded repository itself names the override
-# only when it is in the path of the override. An edit only in a git worktree of a guarded
-# repository says so, and names the override when it is a worktree of the path of the override.
+# hit_lines <hits>: prints the lines of a block message that say how the gate guards the edited
+# path. <hits> holds one line <origin><TAB><worktree_of> for each guarded path that holds the
+# edited path: the last two fields of its line of guarded_paths. An edit in a guarded repository
+# itself names the override only when it is in the path of the override. An edit only in a git
+# worktree of a guarded repository says so, and names the override when it is a worktree of the
+# path of the override.
 hit_lines() {
-  if [ -n "$direct_hit" ]; then
-    [ "$override_hit" != direct ] || override_line
-  elif [ -n "$override_hit" ]; then
+  local origin worktree_of direct="" override="" worktree=""
+  while IFS="$TAB" read -r origin worktree_of; do
+    [ -n "$origin" ] || continue
+    if [ "$worktree_of" = - ]; then
+      direct=1
+      [ "$origin" != HARNESS_SOURCE_REPO ] || override=direct
+    elif [ "$origin" = HARNESS_SOURCE_REPO ]; then
+      [ "$override" = direct ] || override=worktree
+    else
+      [ -n "$worktree" ] || worktree="$worktree_of"
+    fi
+  done <<EOF
+$1
+EOF
+  if [ -n "$direct" ]; then
+    [ "$override" != direct ] || override_line
+  elif [ -n "$override" ]; then
     override_line worktree
   else
-    echo "The path is in a git worktree of the source repository: $worktree_of"
+    echo "The path is in a git worktree of the source repository: $worktree"
   fi
 }
 
-# note_hit: records one hit of pre_main for the block message, from the fields origin and of
-# of the line of registered_repos. A hit in a guarded repository itself is direct; the path of
-# the override wins over a git worktree of it.
-note_hit() {
-  if [ "$of" = - ]; then
-    direct_hit=1
-    [ "$origin" != HARNESS_SOURCE_REPO ] || override_hit=direct
-  elif [ "$origin" = HARNESS_SOURCE_REPO ]; then
-    [ "$override_hit" = direct ] || override_hit=worktree
-  else
-    [ -n "$worktree_of" ] || worktree_of="$of"
-  fi
+# override_hit <hits>: true when a hit (see hit_lines) is the path of the override, or a git
+# worktree of it.
+override_hit() {
+  case $'\n'"$1" in
+    *$'\n'"HARNESS_SOURCE_REPO$TAB"*) return 0 ;;
+  esac
+  return 1
 }
 
 pre_main() {
-  local parsed session target="" candidate projects="" project name repo required \
+  local parsed session target="" candidate projects="" project name path required \
     missing="" reads_file guideline reason unparsed="" route_files file answer problems="" who \
-    problem origin of repos direct_hit="" override_hit="" worktree_of=""
+    problem origin worktree_of paths hits=""
   if [ -z "$service_env_lib" ]; then
     pre_without_lib
     return
@@ -583,24 +621,24 @@ pre_main() {
   parsed="$(parse_payload pre)" || parsed=""
   session="$(printf '%s\n' "$parsed" | sed -n 1p)"
   # The list of the guarded paths, once per edit: it asks git for the worktrees.
-  repos="$(registered_repos)"
+  paths="$(guarded_paths)"
 
-  # Find each guarded path (registered_repos) that holds the target: two Services can have
+  # Find each guarded path (guarded_paths) that holds the target: two Services can have
   # one guarded path, also through the override or a git worktree. The target is the first
   # path form that a guarded path holds.
   while IFS= read -r candidate; do
     [ -n "$candidate" ] || continue
-    while IFS="$TAB" read -r name repo origin of; do
-      [ -n "$repo" ] || continue
+    while IFS="$TAB" read -r name path origin worktree_of; do
+      [ -n "$path" ] || continue
       case "$candidate" in
-        "$repo"/*)
+        "$path"/*)
           projects="$(add_once "$projects" "$name")"
           [ -n "$target" ] || target="$candidate"
-          note_hit
+          hits="${hits}${origin}${TAB}${worktree_of}"$'\n'
           ;;
       esac
     done <<EOF
-$repos
+$paths
 EOF
   done <<EOF
 $(printf '%s\n' "$parsed" | sed 1d)
@@ -610,16 +648,16 @@ EOF
     # A target path that lies outside every repository is not the gate's business.
     [ -z "$(printf '%s\n' "$parsed" | sed -n 2p)" ] || return 0
     # No target path could be read: fail closed if the raw payload names a guarded path.
-    while IFS="$TAB" read -r name repo origin of; do
-      [ -n "$repo" ] || continue
-      if printf '%s' "$payload" | grep -qF -- "$repo/"; then
+    while IFS="$TAB" read -r name path origin worktree_of; do
+      [ -n "$path" ] || continue
+      if printf '%s' "$payload" | grep -qF -- "$path/"; then
         projects="$(add_once "$projects" "$name")"
-        [ -n "$target" ] || target="(unparsed hook payload that names $repo/)"
+        [ -n "$target" ] || target="(unparsed hook payload that names $path/)"
         unparsed=1
-        note_hit
+        hits="${hits}${origin}${TAB}${worktree_of}"$'\n'
       fi
     done <<EOF
-$repos
+$paths
 EOF
     [ -n "$projects" ] || return 0
   fi
@@ -640,8 +678,8 @@ EOF
     {
       echo "BLOCKED by the standards gate: the route file is missing."
       echo "  $ROUTES"
-      echo "The gate cannot tell which guidelines this edit needs, so it blocks every edit in"
-      echo "a registered source repository. Restore standards/$ROUTE_FILE."
+      echo "The gate cannot tell which guidelines this edit needs, so it blocks"
+      echo "every edit in a guarded path. Restore standards/$ROUTE_FILE."
     } >&2
     return 2
   fi
@@ -649,8 +687,8 @@ EOF
   if [ -n "$problem" ]; then
     {
       echo "BLOCKED by the standards gate: $problem"
-      echo "The gate cannot tell which guidelines this edit needs, so it blocks every edit in"
-      echo "a registered source repository. Fix standards/$ROUTE_FILE (bash standards/check-routes.sh)."
+      echo "The gate cannot tell which guidelines this edit needs, so it blocks"
+      echo "every edit in a guarded path. Fix standards/$ROUTE_FILE (bash standards/check-routes.sh)."
     } >&2
     return 2
   fi
@@ -675,7 +713,7 @@ EOF
       echo
       echo "You are about to edit a file in the source repository of $who:"
       echo "  $target"
-      hit_lines
+      hit_lines "$hits"
       echo
       echo "The routes of an edit come from the Stack that STACK names in the service.env of"
       echo "the project folder. With no project folder, no service.env, no valid STACK, or no"
@@ -686,7 +724,7 @@ EOF
       echo
       echo "Fix STACK in the service.env of the project folder, or the route file of the"
       echo "Stack (bash standards/check-routes.sh), then retry the edit."
-      if [ -n "$override_hit" ]; then
+      if override_hit "$hits"; then
         echo "For the path of HARNESS_SOURCE_REPO, the project before the first colon must be"
         echo "a folder in $PROJECTS with a service.env."
       fi
@@ -722,7 +760,7 @@ EOF
     echo
     echo "You are about to edit a file in the source repository of $who:"
     echo "  $target"
-    hit_lines
+    hit_lines "$hits"
     if [ -n "$unparsed" ]; then
       echo "The gate could not read the target path from the hook payload, so only the base"
       echo "set applies."

@@ -124,8 +124,6 @@ is callable.
     start, in the source checkout for a service and in the harness for work on the harness. The
     skill creates no integration branch, and switches to no other branch there. A detached
     `HEAD` is no branch: the skill stops.
-  - With no `--on-current-branch`, the skill creates the integration branch with the name of the
-    spec folder, or goes on with it when it exists from an earlier start.
   - In each mode, a ticket gets `Status: done` with its merge commit when its work is merged
     into the integration branch, in a commit of its own in the harness. A start works only the
     tickets with no terminal state. With no option, the skill reviews and fixes.
@@ -138,7 +136,7 @@ is callable.
   seams with the user, `to-tickets` asks for the approval of the breakdown, and `code-review`
   asks for a missing fixed point, and for the spec when it finds none. A caller gives the
   inputs, and answers each question or replaces it with a step of its own. A question is not the
-  end of a skill: while the skill waits for the answer, its message has no result block.
+  end of a skill (see "The result block").
 
 ## The sections of a callable skill
 
@@ -154,7 +152,8 @@ at the left margin, and ends at the next heading of level 1 or 2:
 
 The interface check finds a field only in this form: a line of a fenced block of the "Result"
 section that starts with the name of the field and a colon. A field that only the text names is
-not found. A skill that is not in the table has no "Result" section. For example, the two
+not found. The check reads the three common fields from the list "The three common fields" of
+"The result block": the name in backticks at the start of each item. A skill that is not in the table has no "Result" section. For example, the two
 sections of `to-tickets`, with the text after the template left out:
 
 ````markdown
@@ -187,6 +186,9 @@ tickets: <the path of each ticket file that you wrote, in the order of the numbe
   of the message is the line of the last field: no code fence surrounds the block.
 - **The skill prints the result block in each case:** also at a terminal, and also when it stops
   before its end. A skill has one behavior.
+- **A last message with no result block** means that the skill did not reach its end, for
+  example because it waits for the answer to a question. A caller treats such a message as the
+  outcome `stopped`.
 - **The three common fields:**
   - `result` is the name of the skill.
   - `outcome` is `done` or `stopped`. `stopped` means that the skill did not reach its end.
@@ -203,8 +205,8 @@ tickets: <the path of each ticket file that you wrote, in the order of the numbe
   - `implement-spec`: `spec` is the path of the spec file. `branch` is the integration branch.
     `tickets-done` lists the tickets with the state `done`. `tickets-open` lists the tickets
     with no terminal state. A `wontfix` ticket is in neither list. `review` is `done` when
-    `code-review` ran in this start, and `skipped` with `--no-review` or when the skill stopped
-    before its review step. The outcome is `done` only when `tickets-open` is empty.
+    `code-review` ran in this start, and `skipped` with `--no-review`. With no `--no-review`,
+    it is empty when the skill stopped before its review step. The outcome is `done` only when `tickets-open` is empty.
   - `code-review`: `fixed-point` is the fixed point of the review, as the caller or the user
     gave it. `spec` is the path of the spec file that the Spec axis used, or `none`.
     `standards-violations` is the count of the hard violations of the Standards axis,
@@ -272,10 +274,11 @@ finding, 1 with a finding, and 2 on a usage error. It gives a finding when:
 - this document has no line of the pair, has it more than one time, or states a pair that
   differs from `HARNESS_VERSION` or from `MS_KIT_CONTRACT_VERSION` of the harness core;
 - a skill of the table of the callable skills is not in the catalog, has no "Arguments" section,
-  has no "Result" section, or has a "Result" section that does not name a field of its row;
+  has no "Result" section, or has a "Result" section that does not name a common field or a
+  field of its row;
 - a skill has a "Result" section and is not in the table.
 
-The check reads the table from this document, and the contract version from the harness core. It
-holds no copy of the table, of a field name or of a version. Its test,
+The check reads the table and the common fields from this document, and the contract version
+from the harness core. It holds no copy of the table, of a field name or of a version. Its test,
 `scripts/test-check-interface.sh`, builds small trees and asserts the exit status and the
 finding for each. The CI runs both, in each job.

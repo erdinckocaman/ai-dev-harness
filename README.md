@@ -178,15 +178,9 @@ starter gives it these parts. Each one also works for a person at a terminal:
 - **The version file.** `HARNESS_VERSION` at the root holds one number: the Harness version of
   the copy. Its place and its form never change. A caller reads it first, and refuses a copy of
   a version that it does not support.
-- **The override of the source checkout.** `HARNESS_SOURCE_REPO=<project>:<path>` names one
-  project and the absolute path of its source checkout, for example a checkout at another path
-  than `SOURCE_REPO`. The kit scripts then use that path, and the standards gate guards it, with
-  no change of `service.env`. `kit/scripts/README.md` gives the order and the errors.
-
-  ```bash
-  export HARNESS_SOURCE_REPO=orders-service:/work/checkouts/orders-service
-  ```
-
+- **The override of the source checkout.** `HARNESS_SOURCE_REPO=<project>:<path>` names another
+  checkout of one project: the kit scripts use it, and the standards gate guards it, with no
+  change of `service.env` (`kit/scripts/README.md`, "The source repository").
 - **The callable skills.** `to-spec`, `to-tickets`, `implement-spec` and `code-review` state
   their arguments, and end with a result block of fixed fields.
 

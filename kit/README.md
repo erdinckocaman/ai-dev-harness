@@ -89,7 +89,7 @@ no such prefix: the standards gate reads it too.
 | Variable | Default | Meaning |
 |---|---|---|
 | `MS_KIT_ENV_FILE` | `~/.ms-kit/local.env` | The developer env file that the start of a Stack can load (`run-local.sh`; the header of `stacks/<stack>/scripts/start.sh`) |
-| `HARNESS_SOURCE_REPO` | none | The source checkout of one project, `<project>:<path>`. The entry points use it before `SOURCE_REPO`, and the standards gate guards it ([`scripts/README.md`](scripts/README.md#the-source-repository)) |
+| `HARNESS_SOURCE_REPO` | none | Another source checkout of one project, `<project>:<path>` ([`scripts/README.md`](scripts/README.md#the-source-repository)) |
 
 `service.env` keys: [`scripts/README.md`](scripts/README.md#serviceenv).
 

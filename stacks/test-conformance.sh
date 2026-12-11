@@ -36,6 +36,9 @@ mkdir -p "$MS_KIT_PROJECTS_DIR" "$tmp/temp"
 export TMPDIR="$tmp/temp"
 # The Stack folders of the harness, never a test folder of the caller.
 unset MS_KIT_STACKS_DIR
+# The environment of the person who runs the test changes no result: no override of the source
+# checkout (kit/scripts/README.md, "The source repository").
+unset HARNESS_SOURCE_REPO
 
 # The contract version of the harness core.
 core_version="$(bash -c '. "$1" && printf "%s" "$MS_KIT_CONTRACT_VERSION"' _ "$kit/lib/service-env.sh")"

@@ -44,7 +44,7 @@ The integration branch and the branch of each ticket are in the code repository.
 
 3. Check out the integration branch in the code repository:
    - With `--on-current-branch`, the integration branch is the branch that is checked out there at the start. Create no integration branch, and switch to no other branch there. A detached `HEAD` is no branch: stop.
-   - With no `--on-current-branch`, create the integration branch from the branch that is checked out, with the name of the spec folder (its `<feature-slug>`), and check it out. When the branch exists from an earlier start, check it out and go on with it.
+   - With no `--on-current-branch`, create the integration branch from the branch that is checked out, with the name that the user gives, else the name of the spec folder (its `<feature-slug>`), and check it out. When the branch exists from an earlier start, check it out and go on with it: a new start goes on from the tickets that the earlier start closed.
 
    If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
 
@@ -60,7 +60,7 @@ The integration branch and the branch of each ticket are in the code repository.
    - merges the integration branch tip into its own branch before reporting done
 
 5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**, and close the ticket at its merge. The merger subagent:
-   1. merges the branch of the ticket into the integration branch with `--no-ff`, so that the ticket has its own merge commit;
+   1. merges the branch of the ticket into the integration branch with `--no-ff`, so that the ticket has its own merge commit for its close;
    2. changes the state in the `Status:` line of the ticket to `done — <short hash of the merge commit>`, and keeps the markup of the line;
    3. commits that change alone, in the harness, on the branch that is checked out there. For work on the harness, this is the integration branch.
 
@@ -68,7 +68,11 @@ The integration branch and the branch of each ticket are in the code repository.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 
-7. Once each ticket has a terminal state: with `--no-review`, go to step 8. Else call the Skill tool with `code-review` on the integration branch, and give it the spec file. The result block of `code-review` ends its own step only: go on. Fix all issues raised by the code review in a single **implementer subagent**, and merge its work as in step 5, with no ticket to close.
+7. Once each ticket has a terminal state: with `--no-review`, go to step 8. Else call the Skill tool with `code-review` in the code repository, on the integration branch, with its two arguments, so that it asks for neither:
+   - the fixed point: the merge base of the integration branch and the default branch of the code repository, `git -C <code repository> merge-base <integration branch> <default branch>`. The default branch is `origin/<DEFAULT_BRANCH>` for a Service (`service.env`), and `origin/HEAD` for the harness or when `DEFAULT_BRANCH` is empty;
+   - the spec file.
+
+   The result block of `code-review` ends its own step only: go on. Fix all issues raised by the code review in a single **implementer subagent**, and merge its work as in step 5, with no ticket to close.
 
 8. If a draft PR exists, mark it ready for review.
 
@@ -78,7 +82,7 @@ The integration branch and the branch of each ticket are in the code repository.
 
 ## Result
 
-End the last message with the result block, also at a terminal, and also when you stop before the end:
+End the last message of the skill with the result block. Give it in each case: at a terminal too, and also when you stop before the end of the skill. When you ask the user a question and wait for the answer, the skill has not ended: give the result block at the end of the skill.
 
 ```text
 result: implement-spec
@@ -91,10 +95,10 @@ tickets-open: <the path of each ticket with no terminal state>
 review: <done or skipped>
 ```
 
-- The block is the last lines of the message: one `name: value` line for each field, in this order, with no other line between them. Each field is present, also with an empty value: then the line is the name and the colon.
+- The result block is the last lines of the message: one `name: value` line for each field, in the order of the template, with no other line between them. The last line of the message is the line of the last field, so put no code fence around the block. Each field is present, also with an empty value: then the line is the name and the colon.
 - **Stop** when an argument is wrong, when a step cannot go on, or when the frontier is empty and a ticket stays open (for example, a ticket that is blocked by a `wontfix` ticket). When an implementer cannot finish its ticket, the ticket stays open: go on with the tickets that do not depend on it, then stop. At a stop, clean up as in step 9, then end with the result block.
 - `outcome` is `done` when the skill reached the end of step 9, and `stopped` when it stopped before. It is `done` only when `tickets-open` is empty. `reason` is empty when the outcome is `done`. Else it says in one line why the skill stopped.
 - `spec` is the path of the spec file. `branch` is the name of the integration branch, in the code repository. Each one is empty when the skill stopped before it knew the value.
 - Read `tickets-done` and `tickets-open` from the `Status:` lines of the ticket files at the end, in the order of the numbers. A `wontfix` ticket is in neither list.
-- `review` is `done` when `code-review` ran in this start. It is `skipped` with `--no-review`, and when the skill stopped before step 7.
+- `review` is `done` when `code-review` ran in this start, and `skipped` with `--no-review`. With no `--no-review`, it is empty when the skill stopped before step 7.
 - A path starts at the root of the harness and has no whitespace. A list separates its items with one space.

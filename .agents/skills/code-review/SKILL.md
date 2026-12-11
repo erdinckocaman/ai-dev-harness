@@ -89,7 +89,7 @@ Then end the message with the result block. Its counts and the totals of the sum
 
 ## Result
 
-End the last message of the skill with the result block, after the report of step 5. Give it in each case: at a terminal too, and also when you stop before the end of the skill. When you ask the user a question and wait for the answer, the skill has not ended: give the result block at the end of the skill.
+End the last message of the skill with the result block. Give it in each case: at a terminal too, and also when you stop before the end of the skill. When you ask the user a question and wait for the answer, the skill has not ended: give the result block at the end of the skill.
 
 ```text
 result: code-review
