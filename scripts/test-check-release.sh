@@ -1,14 +1,22 @@
 #!/usr/bin/env bash
 # Tests for check-release.sh: builds small harness trees in a temp folder and asserts the exit
-# status and the finding of the check for each. The trees are not git repositories.
+# status and the finding of the check for each. The trees of the mode for the tags are throwaway
+# git repositories, with no network; the other trees are not git repositories.
 # Usage: scripts/test-check-release.sh
-# Needs the BSD or GNU tools; runs on bash 3.2.
+# Needs git and the BSD or GNU tools; runs on bash 3.2.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 check="$here/check-release.sh"
-tmp="$(mktemp -d)"
+tmp="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0
+
+# The test reads no git setting of the person who runs it, and no git variable of the session. Git
+# looks for no repository above the temp folder.
+export HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/home/.config"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CEILING_DIRECTORIES="$tmp"
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+mkdir -p "$HOME"
 
 notes_dir=docs/releases
 doc=docs/harness-interface.md
@@ -345,6 +353,99 @@ expect 1 "a raise with no interface document fails" "$t" -- \
   "$doc is missing: the check cannot read the table of the Harness versions"
 t=$(new_tree no-raise-no-doc); rm "$t/$doc"
 expect 0 "a tree with no raise does not read the table" "$t" -- "check-release: OK"
+
+# The mode for the tags: with the option --tags, the check also reads the tags v<H>.<N> of the git
+# repository of the tree. These trees are throwaway git repositories, with no network.
+git_q() {
+  git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false \
+    -c tag.gpgSign=false -c core.hooksPath=/dev/null "$@" > /dev/null 2>&1
+}
+# commit <tree> <message>: commits each file of the tree.
+commit() { git_q -C "$1" add -A && git_q -C "$1" commit -q --allow-empty -m "$2"; }
+# repo <name>: a tree in step, as new_tree makes it, as a git repository with one commit.
+repo() { local t; t=$(new_tree "$1") && git_q -C "$t" init -q && commit "$t" "v1.0" && echo "$t"; }
+# change <tree>: a new commit that changes a file of the tree, and makes no new release.
+change() { printf 'A change.\n' >> "$1/notes.txt" && commit "$1" "A change"; }
+# short <tree> <revision>: the short name of the commit of the revision.
+short() { git -C "$1" rev-parse --short "$2^{commit}"; }
+
+t=$(repo tags-usage)
+expect 2 "--tags with two roots is a usage error" --tags "$t" "$t" -- "usage:"
+expect 2 "another option is a usage error" --tag "$t" -- "usage:"
+t=$(new_tree tags-no-git)
+expect 2 "--tags on a tree that is not in a git work tree is a usage error" --tags "$t" -- \
+  "check-release: the mode for the tags reads the tags of the git repository of the tree, and" \
+  "'$t' is not in a git work tree"
+
+t=$(repo tags-none)
+expect 0 "--tags: a repository with no tag of the record passes" --tags "$t" -- "check-release: OK"
+t=$(repo tags-head); git_q -C "$t" tag v1.0
+expect 0 "--tags: the tag of the record on the checked-out commit passes" --tags "$t" -- \
+  "check-release: OK"
+t=$(repo tags-annotated); git_q -C "$t" tag -a -m "Starter release v1.0" v1.0
+expect 0 "--tags: an annotated tag of the record on the checked-out commit passes" --tags "$t" -- \
+  "check-release: OK"
+t=$(repo tags-moved); git_q -C "$t" tag v1.0; change "$t"
+expect 1 "--tags: the tag of the record on another commit fails" --tags "$t" -- \
+  "the tag v1.0 of STARTER_RELEASE is on the commit $(short "$t" v1.0), and the checked-out" \
+  "commit is $(short "$t" HEAD): the default branch changed with no new release"
+t=$(repo tags-moved-annotated); git_q -C "$t" tag -a -m "Starter release v1.0" v1.0; change "$t"
+expect 1 "--tags: an annotated tag of the record on another commit fails" --tags "$t" -- \
+  "the tag v1.0 of STARTER_RELEASE is on the commit $(short "$t" v1.0), and the checked-out" \
+  "commit is $(short "$t" HEAD): the default branch changed with no new release"
+
+# expect_no <name> <text> <argument>...: the output of the check does not hold the text.
+expect_no() {
+  local name="$1" text="$2" out
+  shift 2
+  out="$("$check" "$@" 2>&1)"
+  if printf '%s\n' "$out" | grep -qF -- "$text"; then
+    fail=$((fail + 1)); printf 'FAIL %s: the output holds: %s\n%s\n' "$name" "$text" "$out"
+  else
+    pass=$((pass + 1))
+  fi
+}
+
+# The other tags v<H>.<N>: a tag newer than the record, in the order of H, then of N, as numbers,
+# is a finding; a tag that is not newer and has no release notes file is a finding.
+newer="newer than v1.0, the release of STARTER_RELEASE: the record names the newest release"
+t=$(repo tags-older); git_q -C "$t" tag v1.0; release "$t" v1.1; commit "$t" "v1.1"
+expect 0 "--tags: an older tag on another commit, with no tag of the record, passes" \
+  --tags "$t" -- "check-release: OK"
+git_q -C "$t" tag v1.1
+expect 0 "--tags: an older tag on another commit, with the tag of the record, passes" \
+  --tags "$t" -- "check-release: OK"
+t=$(repo tags-newer); git_q -C "$t" tag v1.0; release "$t" v1.1; commit "$t" "v1.1"
+git_q -C "$t" tag v1.1; git_q -C "$t" checkout -q v1.0
+expect 1 "--tags: a tag newer than the record fails" --tags "$t" -- \
+  "the repository has the tag v1.1, and it is $newer"
+expect_no "--tags: a tag newer than the record is one finding" \
+  "has no release notes for it" --tags "$t"
+t=$(repo tags-newer-h); git_q -C "$t" tag v1.0; git_q -C "$t" tag v2.0
+expect 1 "--tags: a tag of the next Harness version is newer" --tags "$t" -- \
+  "the repository has the tag v2.0, and it is $newer"
+t=$(repo tags-numbers); n=1; while [ "$n" -le 10 ]; do notes "$t" "v1.$n"; n=$((n + 1)); done
+release "$t" v1.10; commit "$t" "v1.10"; git_q -C "$t" tag v1.9 HEAD~1
+expect 0 "--tags: N is a number: the tag v1.9 is older than the record v1.10" --tags "$t" -- \
+  "check-release: OK"
+t=$(repo tags-no-notes); git_q -C "$t" tag v1.0
+rm "$t/$notes_dir/v1.0.md"; release "$t" v2.0; commit "$t" "v2.0"; git_q -C "$t" tag v2.0
+expect 1 "--tags: a tag with no release notes file fails" --tags "$t" -- \
+  "the repository has the tag v1.0, and $notes_dir has no release notes for it" \
+  "($notes_dir/v1.0.md)"
+t=$(repo tags-other-form); change "$t"; git_q -C "$t" tag v1.0
+for tag in v1.1.0 v1.01 v01.1 v0.1 V1.1 v2 v1. v1.1-rc release-1.1 1.1; do
+  git_q -C "$t" tag "$tag" HEAD~1
+done
+expect 0 "--tags: a tag of another form is not read" --tags "$t" -- "check-release: OK"
+t=$(repo tags-no-record); git_q -C "$t" tag v1.0; git_q -C "$t" tag v1.1; rm "$t/STARTER_RELEASE"
+expect 1 "--tags: a tree with no record still gives the finding of a tag with no notes" \
+  --tags "$t" -- "the repository has the tag v1.1, and $notes_dir has no release notes for it"
+
+# With no option, the check reads no tag.
+t=$(repo tags-no-option); git_q -C "$t" tag v1.0; change "$t"; git_q -C "$t" tag v1.1
+git_q -C "$t" tag v2.0
+expect 0 "with no option, the check reads no tag" "$t" -- "check-release: OK"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
