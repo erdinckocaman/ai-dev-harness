@@ -3,9 +3,11 @@
 # seam: the exit status, the report and the tree of the copy.
 #
 # The test builds throwaway git repositories in a temp folder, with no network: a small starter
-# with tagged revisions, and copies made from one revision as "Use this template" makes them (one
-# first commit, with no history of the starter), each with the changes of an owner. It runs the
-# script of this tree against them. Nothing outside the temp folder is written.
+# with release tags, each with its release record and its release notes, over three Harness
+# versions; and copies made from one release or commit as "Use this template" makes them (one
+# first commit, with no history of the starter), each with the changes of an owner, and some with
+# tickets. It runs the script of this tree against them. Nothing outside the temp folder is
+# written.
 #
 # Usage: bash scripts/test-update-from-starter.sh
 # Needs git and the BSD or GNU tools; runs on bash 3.2.
@@ -120,8 +122,8 @@ notes() {
 
 # --- The starter --------------------------------------------------------------------------------
 
-# The default branch: a first commit before any release (PRE: no release record, no release
-# notes), then the releases v1.0, v1.1 and v1.2 of Harness version 1, v2.0 and v2.1 of Harness
+# The default branch: a first commit with no version file (EARLY), a commit before any release
+# (PRE: the version file, no release record, no release notes), then the releases v1.0, v1.1 and v1.2 of Harness version 1, v2.0 and v2.1 of Harness
 # version 2, and v3.0. v1.1 changes each kind of path; v1.2 changes two files. v2.0 raises the
 # Harness version and states "not accepted"; v3.0 raises it and states "accepted". Each release
 # changes the release record and adds its release notes. The tag v2 has another form than a
@@ -130,7 +132,6 @@ STARTER="$SANDBOX/starter"
 S="$STARTER"
 mkdir -p "$S"
 git_q -C "$S" init -q
-put "$S/HARNESS_VERSION" '1\n'
 put "$S/README.md" '# Starter\n'
 put "$S/taken.txt" 'starter text 1\n'
 put "$S/tool.sh" '#!/bin/sh\necho one\n'
@@ -153,6 +154,9 @@ put "$S/mode-a.sh" '#!/bin/sh\necho a\n'
 put "$S/mode-b.sh" '#!/bin/sh\necho b\n'
 put "$S/file-to-dir" 'a file\n'
 put "$S/starter-typed.txt" 'the starter makes this a symlink\n'
+commit "$S" "Before the version file"
+EARLY="$(git -C "$S" rev-parse HEAD)"
+put "$S/HARNESS_VERSION" '1\n'
 commit "$S" "Before the first release"
 PRE="$(git -C "$S" rev-parse HEAD)"
 
@@ -459,6 +463,68 @@ expect_last "update: usage error: no release of the starter is newer than v3.0" 
   "no target, and no newer release: the result line"
 expect_same "$before" "$(snapshot "$COPY")" "no target, and no newer release: no write"
 
+# --- The spec folders of the version before ---------------------------------------------------
+
+# ticket <file> <status line> - a ticket file with this Status line (printf form).
+ticket() { put "$1" "# A ticket\n\n$2\n\nThe work.\n"; }
+
+# v2.0 states "not accepted". A copy with an open spec folder stops before any write: a spec
+# folder, at the root or in a project folder, with a ticket that has no terminal state.
+COPY="$SANDBOX/copy-open"
+make_copy "$COPY" v1.2
+put "$COPY/.scratch/feature/spec.md" '# Spec\n\nStatus: open\n'
+ticket "$COPY/.scratch/feature/issues/01-first.md" 'Status: ready-for-agent'
+ticket "$COPY/.scratch/feature/issues/02-second.md" 'Status: done — commit abc123'
+ticket "$COPY/.scratch/closed/issues/01-only.md" '**Status:** done — commit abc123'
+put "$COPY/.scratch/no-tickets/spec.md" '# Spec\n\nStatus: open\n'
+ticket "$COPY/.scratch/deep/issues/later/01-later.md" 'Status: ready-for-human'
+ticket "$COPY/projects/billing/.scratch/refunds/issues/01-schema.md" '**Status:** needs-triage'
+ticket "$COPY/projects/billing/.scratch/old/issues/01-gone.md" 'Status: `wontfix` — not needed'
+put "$COPY/projects/billing/.scratch/old/issues/notes.txt" 'Status: open\n'
+commit "$COPY" "The tickets of the owner"
+before="$(snapshot "$COPY")"
+stop_report="release v2.0 not accepted
+open .scratch/deep/
+open .scratch/feature/
+open projects/billing/.scratch/refunds/
+update: stopped: a release in the range does not accept the spec folders of the version before (v2.0), and the copy has 3 open spec folders: complete or cancel each one before the update"
+run_update --starter "$STARTER" --copy "$COPY" --to v2.0
+expect_rc 1 "a release with 'not accepted' and open spec folders: exit 1"
+expect_same "$stop_report" "$out" \
+  "a release with 'not accepted' and open spec folders: the report lists each open spec folder"
+run_update --starter "$STARTER" --copy "$COPY" --to v2.0 --plan
+expect_rc 1 "a release with 'not accepted' and open spec folders, in the plan mode: exit 1"
+expect_same "$stop_report" "$out" "the plan mode stops with the same report"
+run_update --starter "$STARTER" --copy "$COPY"
+expect_rc 1 "no target, a release with 'not accepted' and open spec folders: exit 1"
+expect_head "release v2.0 not accepted
+release v2.1 accepted
+open .scratch/deep/" "no target: the report gives the releases, then the open spec folders"
+expect_same "$before" "$(snapshot "$COPY")" "open spec folders: no write"
+
+# Each ticket has a terminal state: the update runs, and changes no ticket.
+ticket "$COPY/.scratch/feature/issues/01-first.md" 'Status: done — commit def456'
+ticket "$COPY/.scratch/deep/issues/later/01-later.md" 'Status: wontfix — moved'
+ticket "$COPY/projects/billing/.scratch/refunds/issues/01-schema.md" '**Status:** done'
+commit "$COPY" "The tickets are done"
+run_update --starter "$STARTER" --copy "$COPY" --to v2.0
+expect_rc 0 "a release with 'not accepted' and each ticket done: exit 0"
+expect_head "release v2.0 not accepted" "each ticket done: the report starts with the release"
+expect_no_line "open " "each ticket done: no open spec folder"
+expect_last "update: from v1.2 to v2.0: added 2, taken 2, removed 0, merged 0, conflict 0, skipped 0" \
+  "each ticket done: the last line"
+expect_text "$COPY/.scratch/feature/issues/01-first.md" '# A ticket\n\nStatus: done — commit def456\n\nThe work.\n' \
+  "each ticket done: the update changes no ticket"
+
+# With no release that states "not accepted" in the range, an open ticket does not stop the update.
+COPY="$SANDBOX/copy-open-accepted"
+make_copy "$COPY" v1.0
+ticket "$COPY/.scratch/feature/issues/01-first.md" 'Status: ready-for-agent'
+commit "$COPY" "An open ticket"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.2
+expect_rc 0 "an open spec folder and only 'accepted' in the range: exit 0"
+expect_no_line "open " "only 'accepted' in the range: no open spec folder in the report"
+
 # --- A copy with no release record ---------------------------------------------------------------
 
 # A copy made from a commit of the starter before the first release has no release record. The
@@ -496,6 +562,33 @@ release v1.1 accepted
 release v1.2 accepted
 release v2.0 not accepted
 release v2.1 accepted" "a commit as the from-release and no target: the target is v2.1"
+
+# The version file of the commit gives the Harness version of the base: a commit with version 1,
+# here the commit of v1.2, makes v2.0 a raise, so the default target stops before v3.0. The copy
+# removed its record, so the record is a conflict.
+COPY="$SANDBOX/copy-norecord-version"
+make_copy "$COPY" v1.2
+rm "$COPY/STARTER_RELEASE" && commit "$COPY" "No release record"
+run_update --starter "$STARTER" --copy "$COPY" --from "$(git -C "$STARTER" rev-parse v1.2)" --plan
+expect_rc 1 "the commit of v1.2 as the from-release and no target: exit 1, the record is a conflict"
+expect_head "release v2.0 not accepted
+release v2.1 accepted
+taken HARNESS_VERSION" "the commit of v1.2 as the from-release: the releases after it, up to the target v2.1"
+expect_line "conflict STARTER_RELEASE removed-in-copy" "the copy with no record: the record is a conflict"
+expect_last "update: from $(git -C "$STARTER" rev-parse v1.2) to v2.1: added 3, taken 1, removed 0, merged 0, conflict 1, skipped 0" \
+  "the version file of the commit gives the Harness version of the base"
+
+# A commit with no version file has no Harness version: the first release after it does not raise.
+COPY="$SANDBOX/copy-early"
+make_copy "$COPY" "$EARLY"
+run_update --starter "$STARTER" --copy "$COPY" --from "$EARLY" --plan
+expect_rc 0 "a commit with no version file as the from-release: exit 0"
+expect_head "release v1.0 accepted
+release v1.1 accepted
+release v1.2 accepted
+release v2.0 not accepted
+release v2.1 accepted
+added HARNESS_VERSION" "a commit with no version file: v1.0 does not raise, so the target is v2.1"
 
 run_update --starter "$STARTER" --copy "$COPY" --from v0.9 --to v1.1
 expect_rc 2 "a copy with no release record and an unknown from-release: exit 2"
