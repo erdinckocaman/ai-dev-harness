@@ -18,6 +18,8 @@ trap 'rm -rf "$tmp"' EXIT
 pass=0 fail=0
 export MS_KIT_PROJECTS_DIR="$tmp/projects"
 export MS_KIT_STACKS_DIR="$tmp/stacks"
+# The override of the source checkout of the caller's environment never reaches a case.
+unset HARNESS_SOURCE_REPO
 mkdir -p "$MS_KIT_PROJECTS_DIR"
 
 # --- Fixture ----------------------------------------------------------------------------------
@@ -253,6 +255,19 @@ expect "changes_commits: the commits after origin/main" 0 '^stub commits: 2$'
 run no-default-branch
 expect "a changes helper prints the reason when there is no default branch" 3 \
   '^stub no base: no origin/main'
+
+# --- The override of the source checkout --------------------------------------------------------
+
+# The project keeps its SOURCE_REPO, a clean copy. HARNESS_SOURCE_REPO names a second checkout,
+# with one more commit and one more file.
+new_case override > /dev/null
+r="$tmp/cases/override-checkout"
+cp -Rp "$tpl" "$r"
+printf 'the file of the second checkout\n' > "$r/second.txt"
+commit "$r" "Added the second file"
+out="$(HARNESS_SOURCE_REPO="override:$r" "$check" --project override 2>&1)"; got=$?
+expect "check.sh reads the commits and the changed files of the checkout of the override" 1 \
+  '^CORE-11  [0-9a-f]+ "Added the second file"' '^stub commits: 2$' '^stub added: second.txt$'
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
