@@ -784,9 +784,10 @@ expect_same "$linked_before" "$(snapshot "$COPY/linked")" \
 
 # A copy that changed a path below the folder, added a file below it, or has an untracked file
 # below it keeps its folder as it is: one conflict line for the folder, and nothing below it
-# changes.
+# changes. A file that the copy changed and that the target makes a folder has one line too.
 COPY="$SANDBOX/copy-typed-owner"
 make_copy "$COPY" v1.3 "$TYPED"
+put "$COPY/file-dir.txt" 'a file, changed by the owner\n'
 put "$COPY/fold-owned/a.md" 'a, changed by the owner\n'
 put "$COPY/fold-extra/mine.md" 'a file of the owner\n'
 commit "$COPY" "The changes of the owner"
@@ -799,8 +800,7 @@ expect_rc 1 "a folder that the target made a file, and the copy changed below it
 expect_same "release v1.4 accepted
 taken STARTER_RELEASE
 added docs/releases/v1.4.md
-removed file-dir.txt
-added file-dir.txt/inner.md
+conflict file-dir.txt type
 added fold
 conflict fold-draft type
 conflict fold-extra type
@@ -811,10 +811,12 @@ removed fold/a.md
 removed fold/sub/b.md
 removed link-dir
 added link-dir/inner.md
-update: from v1.3 to v1.4: added 5, taken 1, removed 5, merged 0, conflict 3, skipped 0" "$out" \
-  "a folder that the target made a file, and the copy changed below it: one conflict line for it"
+update: from v1.3 to v1.4: added 4, taken 1, removed 4, merged 0, conflict 4, skipped 0" "$out" \
+  "a path of another type in the target, and a change of the copy: one conflict line for it"
 expect_same "$folders_before" "$(owner_folders)" \
   "a folder that the copy changed below stays as it is"
+expect_text "$COPY/file-dir.txt" 'a file, changed by the owner\n' \
+  "a file that the copy changed and that the target made a folder stays as it is"
 
 # --- The content as git compares it -------------------------------------------------------------
 

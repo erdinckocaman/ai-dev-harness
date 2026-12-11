@@ -375,6 +375,9 @@ git -C "$starter" diff-tree -r -z --no-renames "$base" "$target" > "$tmp/diff" |
 git -C "$starter" ls-tree -r -d -z --name-only "$base" > "$tmp/folders" ||
   could_not_run "git ls-tree failed for '$from'"
 base_folders="$nl$(tr '\000' '\n' < "$tmp/folders")$nl"
+git -C "$starter" ls-tree -r -d -z --name-only "$target" > "$tmp/folders" ||
+  could_not_run "git ls-tree failed for '$to'"
+target_folders="$nl$(tr '\000' '\n' < "$tmp/folders")$nl"
 
 # --- Decide each path, and write nothing --------------------------------------------------------
 
@@ -581,7 +584,15 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   # Each side changed the path.
   case "$cstate" in folder | other) clash type; continue ;; esac
   if [ "$B" = - ]; then clash both-added; continue; fi
-  if [ "$T" = - ]; then clash removed-in-target; continue; fi
+  if [ "$T" = - ]; then
+    # A file that the target makes a folder: the type changed. Its one line is given here, so
+    # the paths below it give none.
+    case "$target_folders" in
+      *"$nl$path$nl"*) blocked_folders="$blocked_folders$path$nl"; clash type; continue ;;
+    esac
+    clash removed-in-target
+    continue
+  fi
   if [ "$cstate" = - ]; then clash removed-in-copy; continue; fi
   mc="${cstate%% *}" oc="${cstate#* }"
   kind="$(kind_of "$mb")"
