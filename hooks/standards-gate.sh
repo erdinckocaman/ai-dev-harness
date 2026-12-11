@@ -556,38 +556,49 @@ override_line() {
   fi
 }
 
-# hit_lines: the lines of a block message that say how the gate guards the edited path, from
-# the hits that pre_main found. An edit in a guarded repository itself names the override
-# only when it is in the path of the override. An edit only in a git worktree of a guarded
-# repository says so, and names the override when it is a worktree of the path of the override.
+# hit_lines <hits>: prints the lines of a block message that say how the gate guards the edited
+# path. <hits> holds one line <origin><TAB><of> for each guarded path that holds the edited
+# path: the last two fields of its line of registered_repos. An edit in a guarded repository
+# itself names the override only when it is in the path of the override. An edit only in a git
+# worktree of a guarded repository says so, and names the override when it is a worktree of the
+# path of the override.
 hit_lines() {
-  if [ -n "$direct_hit" ]; then
-    [ "$override_hit" != direct ] || override_line
-  elif [ -n "$override_hit" ]; then
+  local origin of direct="" override="" worktree=""
+  while IFS="$TAB" read -r origin of; do
+    [ -n "$origin" ] || continue
+    if [ "$of" = - ]; then
+      direct=1
+      [ "$origin" != HARNESS_SOURCE_REPO ] || override=direct
+    elif [ "$origin" = HARNESS_SOURCE_REPO ]; then
+      [ "$override" = direct ] || override=worktree
+    else
+      [ -n "$worktree" ] || worktree="$of"
+    fi
+  done <<EOF
+$1
+EOF
+  if [ -n "$direct" ]; then
+    [ "$override" != direct ] || override_line
+  elif [ -n "$override" ]; then
     override_line worktree
   else
-    echo "The path is in a git worktree of the source repository: $worktree_of"
+    echo "The path is in a git worktree of the source repository: $worktree"
   fi
 }
 
-# note_hit: records one hit of pre_main for the block message, from the fields origin and of
-# of the line of registered_repos. A hit in a guarded repository itself is direct; the path of
-# the override wins over a git worktree of it.
-note_hit() {
-  if [ "$of" = - ]; then
-    direct_hit=1
-    [ "$origin" != HARNESS_SOURCE_REPO ] || override_hit=direct
-  elif [ "$origin" = HARNESS_SOURCE_REPO ]; then
-    [ "$override_hit" = direct ] || override_hit=worktree
-  else
-    [ -n "$worktree_of" ] || worktree_of="$of"
-  fi
+# override_hit <hits>: true when a hit (see hit_lines) is the path of the override, or a git
+# worktree of it.
+override_hit() {
+  case $'\n'"$1" in
+    *$'\n'"HARNESS_SOURCE_REPO$TAB"*) return 0 ;;
+  esac
+  return 1
 }
 
 pre_main() {
   local parsed session target="" candidate projects="" project name repo required \
     missing="" reads_file guideline reason unparsed="" route_files file answer problems="" who \
-    problem origin of repos direct_hit="" override_hit="" worktree_of=""
+    problem origin of repos hits=""
   if [ -z "$service_env_lib" ]; then
     pre_without_lib
     return
@@ -622,7 +633,7 @@ pre_main() {
         "$repo"/*)
           projects="$(add_once "$projects" "$name")"
           [ -n "$target" ] || target="$candidate"
-          note_hit
+          hits="${hits}${origin}${TAB}${of}"$'\n'
           ;;
       esac
     done <<EOF
@@ -642,7 +653,7 @@ EOF
         projects="$(add_once "$projects" "$name")"
         [ -n "$target" ] || target="(unparsed hook payload that names $repo/)"
         unparsed=1
-        note_hit
+        hits="${hits}${origin}${TAB}${of}"$'\n'
       fi
     done <<EOF
 $repos
@@ -701,7 +712,7 @@ EOF
       echo
       echo "You are about to edit a file in the source repository of $who:"
       echo "  $target"
-      hit_lines
+      hit_lines "$hits"
       echo
       echo "The routes of an edit come from the Stack that STACK names in the service.env of"
       echo "the project folder. With no project folder, no service.env, no valid STACK, or no"
@@ -712,7 +723,7 @@ EOF
       echo
       echo "Fix STACK in the service.env of the project folder, or the route file of the"
       echo "Stack (bash standards/check-routes.sh), then retry the edit."
-      if [ -n "$override_hit" ]; then
+      if override_hit "$hits"; then
         echo "For the path of HARNESS_SOURCE_REPO, the project before the first colon must be"
         echo "a folder in $PROJECTS with a service.env."
       fi
@@ -748,7 +759,7 @@ EOF
     echo
     echo "You are about to edit a file in the source repository of $who:"
     echo "  $target"
-    hit_lines
+    hit_lines "$hits"
     if [ -n "$unparsed" ]; then
       echo "The gate could not read the target path from the hook payload, so only the base"
       echo "set applies."
