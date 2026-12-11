@@ -53,7 +53,7 @@ for business logic, refactoring, and code review.
 | Path | What it is |
 |---|---|
 | `HARNESS_VERSION` | The Harness version of this tree: one number for an unattended caller; `docs/harness-interface.md` states what it covers |
-| `STARTER_RELEASE` | The release record: the starter release of this tree, one tag `v<H>.<N>`. In a copy, the update writes it; nobody edits it by hand. It is not the version file |
+| `STARTER_RELEASE` | The release record: the starter release of this tree, one tag `v<H>.<N>`. In the starter, each release raises it (`docs/releasing-the-starter.md`); in a copy, only the update writes it. It is not the version file |
 | `kit/` | The shared kit: `WORKFLOW.md`, `scripts/` (`build`, `test`, `run-local`, `set-version`, `run-suite`, `check`), hurl conventions in `acceptance-tests/`, and the example project in `examples/projects/sample-service/`, which `new-project` copies (each Stack supplies its sample `service.env`) |
 | `stacks/` | One folder per Stack, the kind of service that the kit can build, test and check: its manifest, its `README.md` (the service shape, its keys of `service.env`, its toolchain), its operation scripts, its rules (`GUIDELINES.md`, the routing table of the Stack, and `guidelines/*.md`), its gate routes (`gate-routes.txt`), its sample repository and its tests. `stacks/CONTRACT.md` states the contract; `stacks/test-conformance.sh` tests each Stack against it. The key `STACK` in `service.env` names the Stack of a service |
 | `projects/<name>/` | One folder per service: `AGENTS.md`, `CLAUDE.md`, `service.env`, `CODEBASE.md`, `GLOSSARY.md`, `docs/adr/`, `acceptance-tests/` (only for a service whose Stack supplies `start`), `.scratch/`. The `new-project` skill creates it from a cloned repository |

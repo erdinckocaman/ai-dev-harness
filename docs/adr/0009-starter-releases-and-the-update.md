@@ -29,8 +29,8 @@ conflict and makes each commit.
   one home, and a clone holds the notes of each release.
 - **The release record is `STARTER_RELEASE` at the root,** with one tag. "Use this template"
   copies it, so each new copy starts with a true record. It is not the version file (ADR-0008),
-  and it is not in the closed list: no unattended caller reads it. The update writes it, and a
-  person never edits it by hand.
+  and it is not in the closed list: no unattended caller reads it. In a copy, the update writes it,
+  and a person never edits it by hand.
 - **The CI of the starter creates the tag and the GitHub release,** after both test jobs pass,
   only for a push to the default branch, and only in the starter repository. The owner of the
   starter cannot forget a tag, no failed state is released, and a copy gets no release that its
