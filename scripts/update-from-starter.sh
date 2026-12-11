@@ -87,7 +87,6 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$starter" ] || usage "--starter is missing"
 [ -n "$copy" ] || usage "--copy is missing"
-[ -n "$from" ] || usage "--from is missing"
 [ -n "$to" ] || usage "--to is missing"
 
 command -v git > /dev/null 2>&1 || could_not_run "git is not on PATH"
@@ -97,6 +96,34 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 copy="$(cd "$copy" && pwd -P)" || usage "the copy '$copy' cannot be entered"
 git -C "$starter" rev-parse --git-dir > /dev/null 2>&1 ||
   usage "the starter '$starter' is not a git repository"
+
+# --- The from-release ---------------------------------------------------------------------------
+
+# one_line <file> - prints the line of the file when the file holds one line, one newline at the
+# end, and no other byte; else fails. The same rule as the release check.
+one_line() {
+  local line=""
+  IFS= read -r line < "$1" || return 1
+  [ "$(($(wc -c < "$1")))" -eq "$((${#line} + 1))" ] || return 1
+  printf '%s' "$line"
+}
+
+# is_tag <text> - true when the text is a release tag v<H>.<N>: H and N in decimal digits with no
+# leading zero, and H 1 or more. Sets tag_h and tag_n. The same rule as the release check.
+is_tag() {
+  local rest
+  case "$1" in v*.*) ;; *) return 1 ;; esac
+  rest="${1#v}"
+  tag_h="${rest%%.*}" tag_n="${rest#*.}"
+  case "$tag_h" in '' | 0* | *[!0123456789]*) return 1 ;; esac
+  case "$tag_n" in '' | 0?* | *[!0123456789]*) return 1 ;; esac
+}
+
+# The release record of the copy names its release.
+record="$copy/STARTER_RELEASE"
+if [ -z "$from" ] && [ -f "$record" ]; then
+  from="$(one_line "$record")"
+fi
 base="$(git -C "$starter" rev-parse --verify --quiet "$from^{commit}")" ||
   usage "the starter has no commit '$from'"
 target="$(git -C "$starter" rev-parse --verify --quiet "$to^{commit}")" ||
@@ -109,6 +136,38 @@ mkdir "$tmp/blob" || could_not_run "cannot make a temporary folder"
 
 nl='
 '
+
+# --- The releases in the range ------------------------------------------------------------------
+
+# The releases in the range are the release tags of the starter that are newer than the
+# from-release and not newer than the target, in the order of H, then of N, as numbers. Each one
+# has its line for the spec folders of the version before, on line 3 of its release notes in the
+# target tree: no release notes file is ever deleted.
+git -C "$starter" for-each-ref --format='%(refname)' refs/tags > "$tmp/tags" ||
+  could_not_run "git for-each-ref failed for the tags of the starter"
+is_tag "$from" && from_h="$tag_h" from_n="$tag_n"
+is_tag "$to" && to_h="$tag_h" to_n="$tag_n"
+range=""
+while IFS= read -r ref; do
+  is_tag "${ref#refs/tags/}" || continue
+  [ "$tag_h" -gt "$from_h" ] || { [ "$tag_h" -eq "$from_h" ] && [ "$tag_n" -gt "$from_n" ]; } || continue
+  [ "$tag_h" -lt "$to_h" ] || { [ "$tag_h" -eq "$to_h" ] && [ "$tag_n" -le "$to_n" ]; } || continue
+  range="$range$tag_h $tag_n ${ref#refs/tags/}$nl"
+done < "$tmp/tags"
+range="$(printf '%s' "$range" | sort -k1,1n -k2,2n | cut -d ' ' -f 3)"
+
+spec_line='Spec folders of the version before:'
+releases=""     # the report lines of the releases in the range
+for r in $range; do
+  git -C "$starter" cat-file blob "$target:docs/releases/$r.md" > "$tmp/notes" 2> /dev/null ||
+    could_not_run "the target $to has no release notes for $r (docs/releases/$r.md)"
+  case "$(sed -n 3p "$tmp/notes")" in
+    "$spec_line accepted") releases="${releases}release $r accepted$nl" ;;
+    "$spec_line not accepted") releases="${releases}release $r not accepted$nl" ;;
+    *) could_not_run "line 3 of the release notes of $r in the target $to is not the line for the spec folders" ;;
+  esac
+done
+
 git -C "$starter" diff-tree -r -z --no-renames "$base" "$target" > "$tmp/diff" ||
   could_not_run "git diff-tree failed for '$from' and '$to'"
 git -C "$starter" ls-tree -r -d -z --name-only "$base" > "$tmp/folders" ||
@@ -344,7 +403,7 @@ if [ "$plan" -eq 0 ]; then
   done
 fi
 
-printf '%s' "$lines"
+printf '%s' "$releases$lines"
 echo "update: from $from to $to: added $added, taken $taken, removed $removed, merged $merged," \
   "conflict $conflict, skipped $skipped"
 [ "$conflict" -eq 0 ] || exit 1

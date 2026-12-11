@@ -60,6 +60,15 @@ expect_last() {
   local last; last="$(printf '%s\n' "$out" | tail -n 1)"
   if [ "$last" = "$1" ]; then report ok "$2"; else report fail "$2" "last line '$last', expected '$1'"; fi
 }
+# expect_head <text> <name> - the first lines of the output are the lines of the text.
+expect_head() {
+  local n head; n="$(($(printf '%s\n' "$1" | wc -l)))"
+  head="$(printf '%s\n' "$out" | head -n "$n")"
+  if [ "$head" = "$1" ]; then report ok "$2"; else report fail "$2" "the output starts with:
+$head
+--- expected:
+$1"; fi
+}
 # expect_lines <n> <name> - the count of the lines of the report before its last line.
 expect_lines() {
   local n; n="$(($(printf '%s\n' "$out" | sed '$d' | grep -c .)))"
@@ -103,15 +112,25 @@ snapshot() {
   done)
 }
 
+# notes <dir> <tag> <line> - the release notes of a release in the fixed form, with the line for the
+# spec folders of the version before ("accepted" or "not accepted").
+notes() {
+  put "$1/docs/releases/$2.md" "# Starter release $2\n\nSpec folders of the version before: $3\n\n## What changed\n\nRelease $2.\n\n## Update steps by hand\n\nThis release has no update step by hand.\n"
+}
+
 # --- The starter --------------------------------------------------------------------------------
 
-# v1.0, v1.1 and v1.2 are tags of its default branch. v1.1 changes each kind of path; v1.2
-# changes two files.
+# The default branch: a first commit before any release (PRE: no release record, no release
+# notes), then the releases v1.0, v1.1 and v1.2 of Harness version 1, v2.0 and v2.1 of Harness
+# version 2, and v3.0. v1.1 changes each kind of path; v1.2 changes two files. v2.0 raises the
+# Harness version and states "not accepted"; v3.0 raises it and states "accepted". Each release
+# changes the release record and adds its release notes. The tag v2 has another form than a
+# release tag, and is on v2.1.
 STARTER="$SANDBOX/starter"
 S="$STARTER"
 mkdir -p "$S"
 git_q -C "$S" init -q
-put "$S/STARTER_RELEASE" 'v1.0\n'
+put "$S/HARNESS_VERSION" '1\n'
 put "$S/README.md" '# Starter\n'
 put "$S/taken.txt" 'starter text 1\n'
 put "$S/tool.sh" '#!/bin/sh\necho one\n'
@@ -134,9 +153,15 @@ put "$S/mode-a.sh" '#!/bin/sh\necho a\n'
 put "$S/mode-b.sh" '#!/bin/sh\necho b\n'
 put "$S/file-to-dir" 'a file\n'
 put "$S/starter-typed.txt" 'the starter makes this a symlink\n'
+commit "$S" "Before the first release"
+PRE="$(git -C "$S" rev-parse HEAD)"
+
+put "$S/STARTER_RELEASE" 'v1.0\n'
+notes "$S" v1.0 accepted
 commit "$S" "v1.0" && git_q -C "$S" tag v1.0
 
 put "$S/STARTER_RELEASE" 'v1.1\n'
+notes "$S" v1.1 accepted
 put "$S/taken.txt" 'starter text 2\n'
 put "$S/tool.sh" '#!/bin/sh\necho two\n'; chmod +x "$S/tool.sh"
 chmod -x "$S/exec-off.sh"
@@ -165,13 +190,29 @@ rm "$S/starter-typed.txt" && ln -s README.md "$S/starter-typed.txt"
 commit "$S" "v1.1" && git_q -C "$S" tag v1.1
 
 put "$S/STARTER_RELEASE" 'v1.2\n'
+notes "$S" v1.2 accepted
 put "$S/README.md" '# Starter\n\nRelease 1.2.\n'
 commit "$S" "v1.2" && git_q -C "$S" tag v1.2
 
-if [ "$(git -C "$S" tag | tr '\n' ' ')" = "v1.0 v1.1 v1.2 " ]; then
-  report ok "the starter has the tags v1.0, v1.1 and v1.2"
+put "$S/STARTER_RELEASE" 'v2.0\n'
+put "$S/HARNESS_VERSION" '2\n'
+notes "$S" v2.0 'not accepted'
+put "$S/v2.md" 'version 2\n'
+commit "$S" "v2.0" && git_q -C "$S" tag v2.0
+
+put "$S/STARTER_RELEASE" 'v2.1\n'
+notes "$S" v2.1 accepted
+commit "$S" "v2.1" && git_q -C "$S" tag v2.1 && git_q -C "$S" tag v2
+
+put "$S/STARTER_RELEASE" 'v3.0\n'
+put "$S/HARNESS_VERSION" '3\n'
+notes "$S" v3.0 accepted
+commit "$S" "v3.0" && git_q -C "$S" tag v3.0
+
+if [ "$(git -C "$S" tag | tr '\n' ' ')" = "v1.0 v1.1 v1.2 v2 v2.0 v2.1 v3.0 " ]; then
+  report ok "the starter has the tags v1.0, v1.1, v1.2, v2, v2.0, v2.1 and v3.0"
 else
-  report fail "the starter has the tags v1.0, v1.1 and v1.2" "$(git -C "$S" tag)"
+  report fail "the starter has the tags v1.0, v1.1, v1.2, v2, v2.0, v2.1 and v3.0" "$(git -C "$S" tag)"
 fi
 
 # --- The copies ---------------------------------------------------------------------------------
@@ -256,21 +297,23 @@ expect_same "$before" "$(snapshot "$COPY")" "the base equal to the target: no ch
 
 # --- The copy equals the base: the copy takes the target ------------------------------------------
 
+# The copy states its release in its release record, so the call names no from-release.
 COPY="$SANDBOX/copy-clean"
 make_copy "$COPY" v1.0
-run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
 expect_rc 0 "a copy equal to the base: exit 0"
 for line in "added both-added-same.md" "added both-added.md" "added file-to-dir/inner.md" \
   "added new/dir/file.md" "added new/dir/run.sh" "added newlink" "added stack-x/c.md" \
-  "taken STARTER_RELEASE" "taken clash.md" "taken copy-removes.md" "taken docs/guide.md" \
+  "added docs/releases/v1.1.md" "taken STARTER_RELEASE" "taken clash.md" "taken copy-removes.md" "taken docs/guide.md" \
   "taken exec-off.sh" "taken image.bin" "taken link" "taken link-taken" "taken merge.md" \
   "taken mode-a.sh" "taken mode-b.sh" "taken same.md" "taken stack-x/sub/b.md" "taken taken.txt" \
   "taken tool.sh" "taken typed.txt" "taken starter-typed.txt" "removed file-to-dir" "removed old/removed.txt" \
   "removed target-removes.md"; do
   expect_line "$line" "a copy equal to the base: the line '$line'"
 done
-expect_lines 27 "a copy equal to the base: one line for each changed path"
-expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+expect_head "release v1.1 accepted" "a copy equal to the base: the report starts with the release of the range"
+expect_lines 29 "a copy equal to the base: one line for the release and one for each changed path"
+expect_last "update: from v1.0 to v1.1: added 8, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
   "a copy equal to the base: the last line"
 REF="$SANDBOX/ref-v1.1"
 make_copy "$REF" v1.1
@@ -287,13 +330,29 @@ expect_no_path "$COPY/old" "the folder of a removed file goes when it is empty"
 expect_text "$COPY/file-to-dir/inner.md" 'inner\n' "a file that the target made a folder is a folder"
 expect_text "$COPY/STARTER_RELEASE" 'v1.1\n' "the release record takes the target"
 
-run_update --starter "$STARTER" --copy "$COPY" --from v1.1 --to v1.2
+# The next update starts from the release record that the first update wrote, after a commit.
+commit "$COPY" "Update to v1.1"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.2
 expect_rc 0 "the next update of the same copy: exit 0"
 expect_line "taken STARTER_RELEASE" "the next update takes the release record"
 expect_line "taken README.md" "the next update takes the changed file"
-expect_last "update: from v1.1 to v1.2: added 0, taken 2, removed 0, merged 0, conflict 0, skipped 0" \
+expect_line "added docs/releases/v1.2.md" "the next update adds the release notes of the target"
+expect_last "update: from v1.1 to v1.2: added 1, taken 2, removed 0, merged 0, conflict 0, skipped 0" \
   "the next update: the last line"
 expect_text "$COPY/STARTER_RELEASE" 'v1.2\n' "the release record names the newer target"
+
+# --- The releases in the range -----------------------------------------------------------------
+
+# The report starts with one line for each release in the range, in the order of the releases,
+# with its line for the spec folders of the version before, from the release notes of the target.
+COPY="$SANDBOX/copy-range"
+make_copy "$COPY" v1.0
+run_update --starter "$STARTER" --copy "$COPY" --to v1.2
+expect_rc 0 "an update across two releases: exit 0"
+expect_head "release v1.1 accepted
+release v1.2 accepted" "an update across two releases: one line for each release, in their order, first"
+expect_last "update: from v1.0 to v1.2: added 9, taken 18, removed 3, merged 0, conflict 0, skipped 0" \
+  "an update across two releases: the last line"
 
 # --- The copy equals the target -----------------------------------------------------------------
 
@@ -302,7 +361,7 @@ make_copy "$COPY" v1.1
 before="$(snapshot "$COPY")"
 run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
 expect_rc 0 "a copy equal to the target: exit 0"
-expect_lines 0 "a copy equal to the target: no path line"
+expect_lines 1 "a copy equal to the target: no path line, only the line of the release"
 expect_last "update: from v1.0 to v1.1: added 0, taken 0, removed 0, merged 0, conflict 0, skipped 0" \
   "a copy equal to the target: the last line"
 expect_same "$before" "$(snapshot "$COPY")" "a copy equal to the target: no change"
@@ -326,7 +385,7 @@ for line in "taken STARTER_RELEASE" "taken taken.txt" "taken tool.sh" "taken exe
   "conflict link symlink" "conflict starter-typed.txt type" "conflict docs type" "skipped stack-x/"; do
   expect_line "$line" "the update of an owner's copy: the line '$line'"
 done
-expect_lines 24 "the update of an owner's copy: one line for each path it changed or could not change"
+expect_lines 25 "the update of an owner's copy: the line of the release, and one line for each path it changed or could not change"
 expect_last "update: from v1.0 to v1.1: added 4, taken 5, removed 2, merged 3, conflict 9, skipped 1" \
   "the update of an owner's copy: the last line"
 expect_no_line "same.md" "a path that both sides changed in the same way has no line"
@@ -388,7 +447,7 @@ fi
 run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
 expect_rc 0 "a file that git sees as equal to the base: exit 0"
 expect_line "taken taken.txt" "a file that git sees as equal to the base is taken"
-expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+expect_last "update: from v1.0 to v1.1: added 8, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
   "a file that git sees as equal to the base: the last line, with no warning of git before it"
 
 # --- The plan mode ------------------------------------------------------------------------------
@@ -409,7 +468,7 @@ make_copy "$COPY" v1.0
 before="$(snapshot "$COPY")"
 run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --plan
 expect_rc 0 "the plan mode with no conflict in the plan: exit 0"
-expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+expect_last "update: from v1.0 to v1.1: added 8, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
   "the plan mode with no conflict: the last line"
 expect_same "$before" "$(snapshot "$COPY")" "the plan mode with no conflict changes no file"
 
@@ -436,16 +495,20 @@ expect_rc 3 "a failed call of git: exit 3"
 expect_last "update: could not run: git cat-file failed for the blob $oid of 'taken.txt'" \
   "a failed call of git: the result line names the call and the path"
 
-# A changed path with whitespace: a line of the report cannot name it.
+# A changed path with whitespace: a line of the report cannot name it. The release v1.3 of a clone
+# of the starter adds the path, on top of v1.2.
 SPACED="$SANDBOX/starter-spaced"
 git_q clone -q "$STARTER" "$SPACED"
+git_q -C "$SPACED" checkout -q v1.2
 put "$SPACED/a name.md" 'a path with a space\n'
-commit "$SPACED" "A path with a space" && git_q -C "$SPACED" tag spaced
-run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to spaced
+put "$SPACED/STARTER_RELEASE" 'v1.3\n'
+notes "$SPACED" v1.3 accepted
+commit "$SPACED" "v1.3: a path with a space" && git_q -C "$SPACED" tag v1.3
+run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to v1.3
 expect_rc 3 "a changed path with whitespace: exit 3"
 expect_last "update: could not run: the starter path 'a name.md' has whitespace, and a report line cannot name it" \
   "a changed path with whitespace: the result line names the path"
-run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to spaced --plan
+run_update --starter "$SPACED" --copy "$COPY" --from v1.0 --to v1.3 --plan
 expect_rc 3 "a changed path with whitespace in the plan mode: exit 3"
 expect_same "$before" "$(snapshot "$COPY")" "an update that could not run writes nothing"
 
