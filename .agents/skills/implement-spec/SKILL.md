@@ -78,7 +78,7 @@ The integration branch and the branch of each ticket are in the code repository.
 
 ## Result
 
-End the last message with the result block, also at a terminal, and also when you stop before the end:
+End the last message of the skill with the result block. Give it in each case: at a terminal too, and also when you stop before the end of the skill. When you ask the user a question and wait for the answer, the skill has not ended: give the result block at the end of the skill.
 
 ```text
 result: implement-spec
@@ -91,7 +91,7 @@ tickets-open: <the path of each ticket with no terminal state>
 review: <done or skipped>
 ```
 
-- The block is the last lines of the message: one `name: value` line for each field, in this order, with no other line between them. Each field is present, also with an empty value: then the line is the name and the colon.
+- The result block is the last lines of the message: one `name: value` line for each field, in the order of the template, with no other line between them. The last line of the message is the line of the last field, so put no code fence around the block. Each field is present, also with an empty value: then the line is the name and the colon.
 - **Stop** when an argument is wrong, when a step cannot go on, or when the frontier is empty and a ticket stays open (for example, a ticket that is blocked by a `wontfix` ticket). When an implementer cannot finish its ticket, the ticket stays open: go on with the tickets that do not depend on it, then stop. At a stop, clean up as in step 9, then end with the result block.
 - `outcome` is `done` when the skill reached the end of step 9, and `stopped` when it stopped before. It is `done` only when `tickets-open` is empty. `reason` is empty when the outcome is `done`. Else it says in one line why the skill stopped.
 - `spec` is the path of the spec file. `branch` is the name of the integration branch, in the code repository. Each one is empty when the skill stopped before it knew the value.
