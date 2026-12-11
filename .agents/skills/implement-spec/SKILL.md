@@ -68,7 +68,11 @@ The integration branch and the branch of each ticket are in the code repository.
 
 6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
 
-7. Once each ticket has a terminal state: with `--no-review`, go to step 8. Else call the Skill tool with `code-review` on the integration branch, and give it the spec file. The result block of `code-review` ends its own step only: go on. Fix all issues raised by the code review in a single **implementer subagent**, and merge its work as in step 5, with no ticket to close.
+7. Once each ticket has a terminal state: with `--no-review`, go to step 8. Else call the Skill tool with `code-review` in the code repository, on the integration branch, with its two arguments, so that it asks for neither:
+   - the fixed point: the merge base of the integration branch and the default branch of the code repository, `git -C <code repository> merge-base <integration branch> <default branch>`. The default branch is `origin/<DEFAULT_BRANCH>` for a Service (`service.env`), and `origin/HEAD` for the harness or when `DEFAULT_BRANCH` is empty;
+   - the spec file.
+
+   The result block of `code-review` ends its own step only: go on. Fix all issues raised by the code review in a single **implementer subagent**, and merge its work as in step 5, with no ticket to close.
 
 8. If a draft PR exists, mark it ready for review.
 
