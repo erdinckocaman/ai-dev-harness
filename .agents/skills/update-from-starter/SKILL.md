@@ -18,8 +18,8 @@ conflict. The run ends on a new branch with no commit, for the person to review.
 - **The clone** is a temporary clone of the starter: `<clone>` below.
 - **The update script** is `<clone>/scripts/update-from-starter.sh`, from the clone at the
   target release. It compares three trees (the starter at the from-release, the starter at the
-  target, and the copy), writes each change, and prints one report line for each path. Its header
-  comment states each rule, line and stop in full.
+  target, and the copy), writes each change, and prints one report line for each path that it
+  changes or cannot change. Its header comment states each rule, line and stop in full.
 
 Paths in this file start at the root of the copy. Run each command from there. These rules hold
 for the whole run:
@@ -233,7 +233,9 @@ The kind of the conflict tells what the copy holds:
 To take the target side of a path, read its mode with `git -C <clone> ls-tree <to> -- <path>`.
 For `100644` and `100755`, write the output of `git -C <clone> show <to>:<path>` to the path, and
 for `100755` set the executable bit. For `120000`, make a symlink whose target is that output.
-For a folder (`040000`), take each file below it the same way.
+For a folder (`040000`), take each file below it the same way. To keep the copy side of a
+`content` conflict as a whole, run `git checkout HEAD -- <path>`: the run makes no commit, so
+`HEAD` holds the copy as it was before the update.
 
 This step is complete when each `conflict` line has the person's decision written in the copy.
 
