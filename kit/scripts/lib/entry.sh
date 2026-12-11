@@ -96,7 +96,7 @@ entry_prepare() {
   source_override_parse || override=$?
   [ "$override" -ne 2 ] || service_env_fail "$source_override_reason"
   load_service_env "$entry_project" "$@"
-  entry_source_repo "$override"
+  entry_source_repo
   repo="$entry_repo_found"
 
   # A MS_KIT_SVC_ variable of the caller's environment never reaches the Stack.
@@ -112,16 +112,16 @@ entry_prepare() {
   done
 }
 
-# entry_source_repo <status of source_override_parse>: the one home of the order of the source
-# repository, after load_service_env. Sets entry_repo_found to the physical path of the source
-# repository of the call: --repo, else the path of HARNESS_SOURCE_REPO when its project is the
-# project of the call, else SOURCE_REPO. Stops with exit 2 when there is none, or when it is not
-# a folder.
+# entry_source_repo: the one home of the order of the source repository, after
+# source_override_parse and load_service_env. Sets entry_repo_found to the physical path of the
+# source repository of the call: --repo, else the path of HARNESS_SOURCE_REPO when its project is
+# the project of the call, else SOURCE_REPO. Stops with exit 2 when there is none, or when it is
+# not a folder.
 entry_source_repo() {
   local repo origin
   if [ -n "$entry_repo" ]; then
     repo="$entry_repo" origin="--repo"
-  elif [ "$1" -eq 0 ] && [ "$source_override_project" = "$project_name" ]; then
+  elif [ -n "$source_override_project" ] && [ "$source_override_project" = "$project_name" ]; then
     repo="$source_override_path" origin="the path of HARNESS_SOURCE_REPO"
   else
     repo="$svc_repo" origin="SOURCE_REPO in $project_dir/service.env"
