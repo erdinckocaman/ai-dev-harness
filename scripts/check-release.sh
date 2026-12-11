@@ -2,7 +2,8 @@
 # The release check: checks that the release record, the version file, the release notes and the
 # table of the Harness versions of the tree are in step.
 #
-# Usage: scripts/check-release.sh [harness root]   (default: the repository of this script)
+# Usage: scripts/check-release.sh [--tags] [harness root]
+#        (the default root: the repository of this script)
 #
 # A tag has the form v<H>.<N>: H is the Harness version of the release, and N counts the releases
 # of that Harness version from 0. H and N are decimal digits with no leading zero, and H is 1 or
@@ -30,12 +31,27 @@
 #     docs/harness-interface.md ("yes" is "accepted", and "no" is "not accepted"), or the check
 #     cannot read that value: no document, no table, no column, or no row for the version.
 # The check reads the table only for a raise, through lib/harness-versions.sh: it holds no copy of
-# a version or of a value. It reads no tag and needs no git repository. Exit 0 prints
-# "check-release: OK"; exit 2 is a usage error. Runs on bash 3.2, with the BSD tools and the GNU
-# tools.
+# a version or of a value.
+#
+# With --tags (the mode for the tags), the check also reads the tags of the git repository of the
+# tree, and fails (exit 1) when:
+#   - a tag v<H>.<N> is newer than the release of the record, in the order of H, then of N, as
+#     numbers;
+#   - a tag v<H>.<N> that is not newer has no release notes file in docs/releases;
+#   - the tag of the record exists on a commit other than the checked-out commit (HEAD): the
+#     default branch changed with no new release.
+# Each tag gives one finding at most. The check reads no tag of another form (v1.0.0, V1.0, v01.0,
+# v1.0-rc), and a tree with no tag of the record gives no finding for it. The release job of
+# .github/workflows/test.yml runs this mode before it creates the tag of the record. With no
+# option, the check reads no tag and needs no git repository.
+#
+# Exit 0 prints "check-release: OK"; exit 2 is a usage error, or --tags on a root that is not in a
+# git work tree. Runs on bash 3.2, with the BSD tools and the GNU tools.
 set -u
 
-usage() { echo "usage: $0 [harness root]" >&2; exit 2; }
+usage() { echo "usage: $0 [--tags] [harness root]" >&2; exit 2; }
+tags=""
+if [ "${1:-}" = "--tags" ]; then tags=1; shift; fi
 [ $# -le 1 ] || usage
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 [ -d "$root" ] || usage
@@ -43,6 +59,11 @@ root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "$root" || exit 2
 LC_ALL=C
 export LC_ALL
+if [ -n "$tags" ] && ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+  echo "check-release: the mode for the tags reads the tags of the git repository of the tree," \
+    "and '$root' is not in a git work tree" >&2
+  usage
+fi
 
 record=STARTER_RELEASE
 notes_dir=docs/releases
@@ -89,6 +110,7 @@ release=""
 if [ ! -f "$record" ]; then
   bad "$record is missing: the tree states no starter release"
 elif release="$(one_line "$record")" && is_tag "$release"; then
+  rel_h="$tag_h" rel_n="$tag_n"
   [ -z "$version" ] || [ "$tag_h" = "$version" ] ||
     bad "$record names $release, and HARNESS_VERSION holds $version: H of the record is the" \
       "Harness version"
@@ -255,6 +277,37 @@ RELEASES
 [ -z "$release" ] || [ ! -f "$notes_dir/$release.md" ] || [ "$release" = "$newest" ] ||
   bad "$record names $release, and the newest release of $notes_dir is $newest: the record names" \
     "the newest release"
+
+# The mode for the tags: each tag v<H>.<N> of the repository gives one finding at most. A tag newer
+# than the record, in the order of H, then of N, as numbers, is a finding: its release notes are in
+# a newer commit. A tag that is not newer and has no release notes file is a finding. A tag of
+# another form is not read. Git allows no space, no newline and no glob character (*, ? and [) in
+# the name of a tag, so the loop can split the list into words.
+if [ -n "$tags" ]; then
+  for tag in $(git tag --list); do
+    is_tag "$tag" || continue
+    if [ -n "$release" ] && { [ "$tag_h" -gt "$rel_h" ] ||
+      { [ "$tag_h" -eq "$rel_h" ] && [ "$tag_n" -gt "$rel_n" ]; }; }; then
+      bad "the repository has the tag $tag, and it is newer than $release, the release of" \
+        "$record: the record names the newest release"
+    elif [ ! -f "$notes_dir/$tag.md" ]; then
+      bad "the repository has the tag $tag, and $notes_dir has no release notes for it" \
+        "($notes_dir/$tag.md)"
+    fi
+  done
+fi
+
+# The tag of the record is absent, or on the checked-out commit. A tag on another commit means that
+# the default branch changed with no new release.
+if [ -n "$tags" ] && [ -n "$release" ] &&
+  tagged="$(git rev-parse -q --verify "refs/tags/$release^{commit}")"; then
+  head="$(git rev-parse -q --verify 'HEAD^{commit}')"
+  [ "$tagged" = "$head" ] ||
+    bad "the tag $release of $record is on the commit $(git rev-parse --short "$tagged"), and the" \
+      "checked-out commit is $(git rev-parse --short "$head"): the default branch changed with no" \
+      "new release (each change of the default branch is a new release: add its release notes," \
+      "and name it in $record)"
+fi
 
 [ "$status" -eq 0 ] && echo "check-release: OK"
 exit "$status"
