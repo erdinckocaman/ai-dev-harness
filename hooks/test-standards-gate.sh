@@ -748,6 +748,8 @@ RUN_GIT="$SANDBOX/runs/run-git"               # the checkout of the override: a 
 RUN_GIT_WT="$SANDBOX/worktrees/run-git-wt"    # a linked worktree of RUN_GIT
 OUTER="$SANDBOX/git/outer"                    # a git repository that holds the SOURCE_REPO of inner
 OUTER_WT="$SANDBOX/worktrees/outer-wt"
+KAPPA="$SANDBOX/git/kappa-main"               # the main worktree of a repository ...
+KAPPA_WT="$SANDBOX/worktrees/kappa-wt"        # ... whose linked worktree holds the SOURCE_REPO of kappa
 git_ok=1
 {
   git_repo "$OMEGA" && git_worktree "$OMEGA" "$OMEGA_WT" \
@@ -755,7 +757,8 @@ git_ok=1
     && git_repo "$NOSTACK_GIT" && git_worktree "$NOSTACK_GIT" "$NOSTACK_GIT_WT" \
     && git_repo "$RUN_GIT" && git_worktree "$RUN_GIT" "$RUN_GIT_WT" \
     && git_repo "$OUTER" && git_worktree "$OUTER" "$OUTER_WT" \
-    && mkdir -p "$OUTER/inner-service"
+    && mkdir -p "$OUTER/inner-service" "$OUTER_WT/inner-service" "$OUTER/run-sub" "$OUTER_WT/run-sub" \
+    && git_repo "$KAPPA" && git_worktree "$KAPPA" "$KAPPA_WT" && mkdir -p "$KAPPA/svc" "$KAPPA_WT/svc"
 } > "$SANDBOX/git.out" 2>&1 || git_ok=""
 if [ -n "$git_ok" ]; then
   report ok "the git repositories and worktrees of the test are made"
@@ -766,6 +769,7 @@ project omega "STACK=stack-one\nSOURCE_REPO=$OMEGA\n"
 project sigma "STACK=stack-one\nSOURCE_REPO=$SIGMA_WT\n"
 project omega-nostack "SOURCE_REPO=$NOSTACK_GIT\n"
 project inner "STACK=stack-two\nSOURCE_REPO=$OUTER/inner-service\n"
+project kappa "STACK=stack-one\nSOURCE_REPO=$KAPPA_WT/svc\n"
 
 #    An edit in a linked worktree of a registered source repository is blocked with the routes of
 #    its Service, and passes after the session has read the routed guidelines.
@@ -869,14 +873,43 @@ if [ -z "$last_stderr" ]; then
 else
   report fail "a SOURCE_REPO that is not a git repository: an allowed edit gives no message" "$last_stderr"
 fi
-#    A SOURCE_REPO that is a folder in a git repository, not its top folder: the gate does not guard
-#    the enclosing repository and its worktrees.
+#    A SOURCE_REPO that is a folder in a git repository, not its top folder: the gate guards the same
+#    folder in each worktree of the enclosing repository, and never the rest of that repository.
 run_pre "$(edit_payload t15 file_path "$OUTER/inner-service/src/A.two")"
 assert_blocked "a SOURCE_REPO in a git repository: an edit in it is blocked"
 run_pre "$(edit_payload t15 file_path "$OUTER/README.md")"
 assert_allowed "a SOURCE_REPO in a git repository: an edit in the enclosing repository is allowed"
 run_pre "$(edit_payload t15 file_path "$OUTER_WT/README.md")"
 assert_allowed "a SOURCE_REPO in a git repository: an edit in a worktree of the enclosing repository is allowed"
+check_kind "a SOURCE_REPO in a git repository: the same folder in a linked worktree" t19 \
+  "$OUTER_WT/inner-service/src/main/Order.two" "$BASE $TWO_CODE"
+run_pre "$(edit_payload t20 file_path "$OUTER_WT/inner-service/src/A.two")"
+assert_mentions "a SOURCE_REPO in a git repository: the same folder in a linked worktree names the project" \
+  "project 'inner'"
+assert_mentions "a SOURCE_REPO in a git repository: the same folder in a linked worktree is a git worktree" \
+  "git worktree"
+run_pre "$(edit_payload t20 file_path "$OUTER_WT/inner-service-old/src/A.two")"
+assert_allowed "a SOURCE_REPO in a git repository: a sibling with the name of the folder as a prefix is allowed"
+check_kind "a SOURCE_REPO in a linked worktree: the same folder in the main worktree" t21 \
+  "$KAPPA/svc/src/main/Order.one" "$BASE $ONE_BASE $ONE_CODE $ONE_LAYERS"
+run_pre "$(edit_payload t22 file_path "$KAPPA/README.md")"
+assert_allowed "a SOURCE_REPO in a linked worktree: the rest of the main worktree is allowed"
+with_override "gamma:$OUTER/run-sub" check_kind \
+  "the path of the override in a git repository: the same folder in a linked worktree" t23 \
+  "$OUTER_WT/run-sub/src/main/Order.two" "$BASE $TWO_CODE"
+with_override "gamma:$OUTER/run-sub" run_pre "$(edit_payload t24 file_path "$OUTER_WT/run-sub/src/A.two")"
+assert_mentions "the path of the override in a git repository: names the variable in a linked worktree" \
+  "HARNESS_SOURCE_REPO"
+with_override "gamma:$OUTER/run-sub" run_pre "$(edit_payload t24 file_path "$OUTER_WT/README.md")"
+assert_allowed "the path of the override in a git repository: the rest of a linked worktree is allowed"
+#    A SOURCE_REPO in a git repository, through a symlink to the repository: the folder of the
+#    physical path is guarded in each worktree.
+ln -s "$OUTER" "$SANDBOX/outer-link"
+project inner-by-link "STACK=stack-one\nSOURCE_REPO=$SANDBOX/outer-link/inner-service\n"
+run_pre "$(edit_payload t25 file_path "$OUTER_WT/inner-service/src/A.two")"
+assert_mentions "a SOURCE_REPO in a git repository through a symlink: its routes apply in a linked worktree" \
+  "$H/$ONE_BASE"
+rm -r "$H/projects/inner-by-link"
 
 #    When git fails, or is not on PATH, the gate finds no worktree, and still guards the path of the
 #    repository itself.

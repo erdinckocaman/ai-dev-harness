@@ -25,13 +25,15 @@
 #                  session is guarded at the next edit. git lists the main
 #                  worktree and each linked worktree of the repository: when a
 #                  guarded path is itself a linked worktree, the gate guards the
-#                  main worktree and each other linked worktree too. Only a path
-#                  that is the top folder of a git work tree (it holds .git) is
-#                  asked: a folder in a git repository does not make the gate
-#                  guard the enclosing repository. A path that is not a git
-#                  repository, a git that fails, and no git on PATH give no
-#                  worktree: the gate still guards the path itself, as before,
-#                  with no error message.
+#                  main worktree and each other linked worktree too. A guarded
+#                  path that is a folder below the top folder of a git work tree
+#                  gives the same folder in each worktree of that repository:
+#                  the gate never guards the rest of the enclosing repository.
+#                  git is asked only when the path, or a folder above it, holds
+#                  .git. A path that is not a git repository and is in none, a
+#                  git that fails, and no git on PATH give no worktree: the gate
+#                  still guards the path itself, as before, with no error
+#                  message.
 #                  registered_repos holds the one list of the guarded paths.
 #   Routes         The common routes, standards/gate-routes.txt, plus the routes
 #                  of the Stack of each Service whose guarded path holds the
@@ -271,24 +273,48 @@ repo_forms() {
   fi
 }
 
-# repo_worktrees <project> <path> <origin>: the lines of each git worktree of one guarded
-# repository, from git at each call. git lists the main worktree and each linked worktree of
-# the repository, also the path itself. Only a path that holds .git (a folder for a main
-# worktree, a file for a linked worktree) is asked, so a folder in a git repository never
-# makes the gate guard the enclosing repository. A git variable of the session (GIT_DIR and
-# others) could name another repository, so the call drops them. A path that is not a git
-# repository, a git that fails, and no git on PATH give no line and no message.
+# repo_worktrees <project> <path> <origin>: the lines of the guarded path in each git worktree
+# of its repository, from git at each call. git lists the main worktree and each linked
+# worktree of the repository, also the one that holds the path. A path that is the top folder
+# of its worktree gives each worktree. A path in a folder below the top folder gives the same
+# folder in each worktree, and never the rest of the enclosing repository. git is asked only
+# when the path, or a folder above it, holds .git (a folder for a main worktree, a file for a
+# linked worktree): the walk up starts no process. A git variable of the session (GIT_DIR and
+# others) could name another repository, so the call drops them. A path that is in no git
+# repository, a git that fails, and no git on PATH give no line and no message. The caller
+# runs in a subshell, so the change of the working directory stays there.
 repo_worktrees() {
-  local list line
-  [ -e "$2/.git" ] || return 0
+  local physical dir list line worktrees="" top="" top_physical="" folder
+  [ -d "$2" ] && cd "$2" 2>/dev/null && cd -P . 2>/dev/null || return 0
+  physical="$PWD"
+  dir="${physical%/}"
+  until [ -e "$dir/.git" ]; do
+    [ -n "$dir" ] || return 0
+    dir="${dir%/*}"
+  done
   list="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
-    git -C "$2" worktree list --porcelain 2>/dev/null)" || return 0
+    git -C "$physical" worktree list --porcelain 2>/dev/null)" || return 0
+  # The worktree that holds the path is the longest listed path above it, in its physical form.
   while IFS= read -r line; do
     case "$line" in
-      "worktree /"*) repo_forms "$1" "${line#worktree }" "$3" "$2" ;;
+      "worktree /"*) ;;
+      *) continue ;;
+    esac
+    line="${line#worktree }"
+    worktrees="${worktrees}${line}"$'\n'
+    cd "$line" 2>/dev/null && cd -P . 2>/dev/null || continue
+    case "$physical/" in
+      "${PWD%/}/"*) [ "${#PWD}" -le "${#top_physical}" ] || { top="$line"; top_physical="$PWD"; } ;;
     esac
   done <<EOF
 $list
+EOF
+  [ -n "$top" ] || return 0
+  folder="${physical#"${top_physical%/}"}"
+  while IFS= read -r line; do
+    [ -z "$line" ] || repo_forms "$1" "$line$folder" "$3" "$2"
+  done <<EOF
+$worktrees
 EOF
 }
 
