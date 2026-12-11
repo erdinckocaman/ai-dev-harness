@@ -14,6 +14,8 @@
 # A third stub Stack, "pair", has the optional pair start and stop. Its scripts use the kit
 # helpers of lib/service-run.sh on a local port where no process listens, so each start of it
 # fails or does not wait. The conformance test covers a start that the probe answers.
+# The cases of the override of the source checkout set HARNESS_SOURCE_REPO for one call each; the
+# test unsets the variable at its start. The hurl runner of these cases is a stub on PATH.
 # The test needs no JDK, and it names no real Stack.
 #
 # Usage: bash kit/scripts/test-dispatch.sh
@@ -34,7 +36,8 @@ pass=0 fail=0
 export MS_KIT_PROJECTS_DIR="$tmp/projects"
 export MS_KIT_STACKS_DIR="$tmp/stacks"
 mkdir -p "$MS_KIT_PROJECTS_DIR" "$MS_KIT_STACKS_DIR" "$tmp/repo" "$tmp/other-repo"
-unset STUB_EXIT STUB_TOTALS STUB_START STUB_COMMAND STUB_PATH MS_KIT_START_TIMEOUT
+# The override of the source checkout of the caller's environment never reaches a case.
+unset STUB_EXIT STUB_TOTALS STUB_START STUB_COMMAND STUB_PATH MS_KIT_START_TIMEOUT HARNESS_SOURCE_REPO
 
 # --- Fixture ----------------------------------------------------------------------------------
 
@@ -65,6 +68,7 @@ echo "stub build: stack dir=$MS_KIT_STACK_DIR"
 echo "stub build: lib=$MS_KIT_LIB_DIR"
 echo "stub build: STUB_KEY=$MS_KIT_SVC_STUB_KEY"
 echo "stub build: DEFAULT_BRANCH=$MS_KIT_SVC_DEFAULT_BRANCH"
+echo "stub build: SOURCE_REPO=$MS_KIT_SVC_SOURCE_REPO"
 echo "stub build: leftover=${MS_KIT_SVC_LEFTOVER-unset}"
 echo "stub build: toolchain=$MS_KIT_TOOLCHAIN"
 source "$MS_KIT_LIB_DIR/stack.sh"
@@ -593,6 +597,7 @@ source "$MS_KIT_LIB_DIR/stack.sh"
 case "${STUB_START:-args}" in
   args)
     echo "stub start: args=$*"
+    echo "stub start: cwd=$(pwd -P)"
     echo "stub start: timeout=$MS_KIT_START_TIMEOUT"
     exit "${STUB_EXIT:-0}"
     ;;
@@ -858,6 +863,111 @@ manifest_case not-executable "CONTRACT_VERSION=1" "OPTIONAL_OPERATIONS=" "SERVIC
 chmod -x "$MS_KIT_STACKS_DIR/not-executable/scripts/build.sh"
 run --project not-executable
 expect "a build script that is not executable is exit 3" 3 "executable"
+
+# --- The override of the source checkout -------------------------------------------------------
+
+# HARNESS_SOURCE_REPO=<project>:<path> names the source checkout of one project. The source
+# repository of a call: --repo, else the path of the override when its project is the project of
+# the call, else SOURCE_REPO.
+mkdir -p "$tmp/override-repo"
+out="$(HARNESS_SOURCE_REPO="good:$tmp/override-repo" "$build" --project good 2>&1)"; got=$?
+expect "build.sh with the override for the project runs the Stack in the path of the override" 0 \
+  "stub build: cwd=$tmp/override-repo" "stub build: repo=$tmp/override-repo"
+expect "the Stack script still gets the service.env value of SOURCE_REPO" 0 \
+  "stub build: SOURCE_REPO=$tmp/repo"
+
+out="$(HARNESS_SOURCE_REPO="good:$tmp/override-repo" "$test_sh" --project good 2>&1)"; got=$?
+expect "test.sh with the override for the project runs the Stack in the path of the override" 0 \
+  "stub test: repo=$tmp/override-repo"
+
+out="$(HARNESS_SOURCE_REPO="check-clean:$tmp/bad-repo" "$check_sh" --project check-clean 2>&1)"; got=$?
+expect "check.sh with the override for the project checks the path of the override" 1 \
+  "Checking $tmp/bad-repo" "stub check: cwd=$tmp/bad-repo" "CORE-11"
+
+printf '1.2.5\n' > "$tmp/version-repo/VERSION"
+printf '4.0.0\n' > "$tmp/version-other-repo/VERSION"
+out="$(HARNESS_SOURCE_REPO="version:$tmp/version-other-repo" "$set_version_sh" --project version bump 2>&1)"; got=$?
+expect "set-version.sh with the override for the project runs the Stack in the path of the override" 0 \
+  "repo: $tmp/version-other-repo" "target version: 4.0.1"
+if [ "$(cat "$tmp/version-other-repo/VERSION")" = 4.0.1 ] && [ "$(cat "$tmp/version-repo/VERSION")" = 1.2.5 ]; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1)); echo "FAIL set-version.sh with the override sets the version in the path of the override only"
+fi
+
+out="$(HARNESS_SOURCE_REPO="pair:$tmp/override-repo" "$run_local" --project pair 2>&1)"; got=$?
+expect "run-local.sh with the override for the project runs the Stack in the path of the override" 0 \
+  "stub start: cwd=$tmp/override-repo"
+
+out="$(HARNESS_SOURCE_REPO="good:$tmp/override-repo" "$build" --project good --repo "$tmp/other-repo" 2>&1)"; got=$?
+expect "--repo wins over the override" 0 "stub build: cwd=$tmp/other-repo" "stub build: repo=$tmp/other-repo"
+
+out="$(HARNESS_SOURCE_REPO="check-clean:$tmp/override-repo" "$build" --project good 2>&1)"; got=$?
+expect "an override for another project has no effect on the call" 0 \
+  "stub build: cwd=$tmp/repo" "stub build: repo=$tmp/repo"
+
+out="$(HARNESS_SOURCE_REPO="nothing-here:/no/such/folder" "$build" --project good 2>&1)"; got=$?
+expect "an override for a project with no folder has no effect on the call" 0 "stub build: repo=$tmp/repo"
+
+out="$(HARNESS_SOURCE_REPO="" "$build" --project good 2>&1)"; got=$?
+expect "an empty variable is no variable" 0 "stub build: repo=$tmp/repo"
+expect_no "an empty variable names no override" "HARNESS_SOURCE_REPO"
+
+out="$(cd "$MS_KIT_PROJECTS_DIR/good" && HARNESS_SOURCE_REPO="good:$tmp/override-repo" "$build" 2>&1)"; got=$?
+expect "the override applies to the project of the working directory" 0 \
+  "stub build: project=good" "stub build: repo=$tmp/override-repo"
+
+out="$(HARNESS_SOURCE_REPO="no-repo:$tmp/override-repo" "$build" --project no-repo 2>&1)"; got=$?
+expect "a project with no SOURCE_REPO works with the override" 0 "stub build: repo=$tmp/override-repo"
+run --project no-repo
+expect "no SOURCE_REPO, no --repo and no override: the message names the variable" 2 \
+  "SOURCE_REPO" "--repo" "HARNESS_SOURCE_REPO=no-repo:<path>"
+
+out="$(HARNESS_SOURCE_REPO="good:$tmp/nowhere" "$build" --project good 2>&1)"; got=$?
+expect "a path of the override that is not a folder is exit 2" 2 "$tmp/nowhere" "HARNESS_SOURCE_REPO"
+expect_no "a path of the override that is not a folder never reaches the Stack" "stub build:"
+
+# Each wrong form stops each entry point with exit 2, and the message names the variable and the
+# form. Two dots, a slash and a leading dot are not a folder name, as for --project.
+for bad in "good" "$tmp/override-repo" ":$tmp/override-repo" "good:" ":" \
+  "../good:$tmp/override-repo" ".good:$tmp/override-repo" "a/b:$tmp/override-repo" \
+  "$tmp/override-repo:good" "good:override-repo" "good:~/override-repo" "good:./override-repo"; do
+  for script in build.sh test.sh check.sh set-version.sh run-local.sh; do
+    project=good
+    [ "$script" != run-local.sh ] || project=pair
+    out="$(HARNESS_SOURCE_REPO="$bad" "$here/$script" --project "$project" 2>&1)"; got=$?
+    expect "$script: the wrong form '$bad' is exit 2" 2 "HARNESS_SOURCE_REPO" "<project>:<path>"
+    expect_no "$script: the wrong form '$bad' never reaches the Stack" "stub "
+  done
+done
+
+out="$(HARNESS_SOURCE_REPO="good" "$build" --project good --repo "$tmp/other-repo" 2>&1)"; got=$?
+expect "a wrong form stops the entry point also with --repo" 2 "HARNESS_SOURCE_REPO" "<project>:<path>"
+out="$(HARNESS_SOURCE_REPO="good" "$build" --help 2>&1)"; got=$?
+expect "--help prints the usage also with a wrong form" 0 "Usage:"
+
+for script in build.sh test.sh check.sh set-version.sh run-local.sh; do
+  out="$("$here/$script" --help 2>&1)"; got=$?
+  expect "$script: the usage states the order of the source repository" 0 \
+    "--repo" "HARNESS_SOURCE_REPO" "<project>:<path>" "else SOURCE_REPO"
+done
+
+# The hurl runner does not read the override: a wrong form does not stop it.
+project suite "STACK=stub" "SOURCE_REPO=$tmp/repo"
+mkdir -p "$tmp/bin" "$MS_KIT_PROJECTS_DIR/suite/acceptance-tests/suites" \
+  "$MS_KIT_PROJECTS_DIR/suite/acceptance-tests/environments"
+: > "$MS_KIT_PROJECTS_DIR/suite/acceptance-tests/suites/smoke.hurl"
+: > "$MS_KIT_PROJECTS_DIR/suite/acceptance-tests/environments/common.env"
+: > "$MS_KIT_PROJECTS_DIR/suite/acceptance-tests/environments/local.env"
+printf '#!/bin/sh\necho "stub hurl: $*"\n' > "$tmp/bin/hurl"
+chmod +x "$tmp/bin/hurl"
+out="$(PATH="$tmp/bin:$PATH" HARNESS_SOURCE_REPO="no-colon" "$here/run-suite.sh" --project suite 2>&1)"; got=$?
+expect "the hurl runner does not read the override" 0 "stub hurl: --test" "suites/smoke.hurl"
+
+mkdir -p "$tmp/a:colon-repo"
+out="$(HARNESS_SOURCE_REPO="good:$tmp/a:colon-repo" "$build" --project good 2>&1)"; got=$?
+expect "only the first colon divides the value: a path can hold a colon" 0 \
+  "stub build: repo=$tmp/a:colon-repo"
 
 # --- The kit scripts of today use the same parser ---------------------------------------------
 

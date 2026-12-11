@@ -35,6 +35,28 @@
 # with exit 3 when the manifest of the Stack is missing or broken, or states
 # another contract version than MS_KIT_CONTRACT_VERSION. service_env_get reads one
 # key and skips such lines.
+#
+# The override of the source checkout. The environment variable HARNESS_SOURCE_REPO
+# names the source checkout of one project: its value is <project>:<path>. The first
+# colon divides the value, so a path can hold a colon. An empty variable is the same as
+# no variable. The value has the wrong form when it has no colon, an empty part, a
+# project that is not a folder name (the rule of --project: project_name_valid), or a
+# path that is not absolute. This file holds the one parse of the value: each script that
+# reads the variable calls it, as the neutral entry points (lib/entry.sh) do. The
+# standards gate loads this file too.
+#   source_override_parse   reads HARNESS_SOURCE_REPO. It never prints, never stops
+#                           the caller, and does not look at the file system. Returns:
+#                             0  the form is right: source_override_project and
+#                                source_override_path hold the two parts;
+#                             1  no override: the variable is unset or empty;
+#                             2  the form is wrong: source_override_reason holds one
+#                                line that names the variable and the form
+#                                <project>:<path>.
+#                           source_override_project and source_override_path are
+#                           empty after 1 and 2; source_override_reason is empty after
+#                           0 and 1.
+# load_service_env does not read the variable, so new-project.sh and run-suite.sh never
+# use it.
 
 # The version of the Stack contract that this harness core implements. The manifest
 # of each Stack states the version that the Stack fulfils in CONTRACT_VERSION.
@@ -266,6 +288,51 @@ load_stack() {
   stack_contract_check "$stack_name" || exit 3
 }
 
+# project_name_valid <name>: true when the name can be the name of a project folder: not empty,
+# no /, and no leading dot. The rule of --project and of the project of HARNESS_SOURCE_REPO.
+project_name_valid() {
+  case "$1" in
+    */*|.*|'') return 1 ;;
+  esac
+  return 0
+}
+
+# source_override_parse: the one parse of HARNESS_SOURCE_REPO. See the header.
+source_override_parse() {
+  local value="${HARNESS_SOURCE_REPO:-}" project path problem=""
+  local form="the form is <project>:<path>: the name of a project folder, a colon, and an absolute path"
+  source_override_project="" source_override_path="" source_override_reason=""
+  [ -n "$value" ] || return 1
+  case "$value" in
+    *:*) ;;
+    *)
+      source_override_reason="HARNESS_SOURCE_REPO='$value' has no colon: $form"
+      return 2
+      ;;
+  esac
+  project="${value%%:*}"
+  path="${value#*:}"
+  if [ -z "$project" ]; then
+    problem="has no project before the first colon"
+  elif [ -z "$path" ]; then
+    problem="has no path after the first colon"
+  elif ! project_name_valid "$project"; then
+    problem="names the project '$project', which is not a folder name (no /, no leading dot)"
+  else
+    case "$path" in
+      /*) ;;
+      *) problem="names the path '$path', which is not absolute" ;;
+    esac
+  fi
+  if [ -n "$problem" ]; then
+    source_override_reason="HARNESS_SOURCE_REPO='$value' $problem: $form"
+    return 2
+  fi
+  source_override_project="$project"
+  source_override_path="$path"
+  return 0
+}
+
 load_service_env() {
   local name="$1" projects_dir="$MS_KIT_PROJECTS_DIR" cwd rel file line key value var rc others
   shift
@@ -283,9 +350,8 @@ load_service_env() {
     esac
   fi
 
-  case "$name" in
-    */*|.*|'') service_env_fail "invalid project name: '$name' (expected a folder name under $projects_dir)" ;;
-  esac
+  project_name_valid "$name" \
+    || service_env_fail "invalid project name: '$name' (expected a folder name under $projects_dir)"
   project_name="$name"
   project_dir="$projects_dir/$name"
   [ -d "$project_dir" ] || service_env_fail "no such project: $project_dir"
