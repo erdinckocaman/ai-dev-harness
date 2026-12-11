@@ -57,6 +57,10 @@
 #   - each side changed a text file: a three-way merge with git merge-file (merged, or a
 #     conflict with the markers in diff3 form, labels "copy", "starter <from>", "starter <to>");
 #   - each other change of both sides is a conflict, and the copy keeps its file as it is;
+#   - a folder of the base that the target makes a file or a symlink: the copy takes the target
+#     when it holds the folder of the base as a whole (each path below it equal to the base, and
+#     no other file or folder below it, also none that git ignores), and each path below the
+#     folder is removed; else it is a conflict, and nothing below the folder changes;
 #   - a folder that the copy removed as a whole, and that is a folder in the base, stays removed:
 #     nothing is written below it, and the report names the highest such folder once.
 # The executable bit follows the same three-way rule as the content. A symlink is compared by
@@ -81,7 +85,9 @@
 #   symlink            each side changed the target of a symlink
 #   type               the path is not of one kind on the three sides (a file, a symlink, a
 #                      folder), the copy has a file or a symlink in the place of a folder of the
-#                      path (the line names that path), or the path is a submodule
+#                      path (the line names that path), the copy changed below a folder that
+#                      the target makes a file or a symlink (the line names the folder), or the
+#                      path is a submodule
 #   both-added         the base does not have the path, and each side added it with another
 #                      content
 #   removed-in-target  the target removed a path that the copy changed
@@ -99,7 +105,8 @@
 # with the result line "update: usage error: <reason>"; 3 could not run, for example no git, a
 # failed call of git, or a fault of the starter, with the result line "update: could not run:
 # <reason>". On exit 2 and 3 there is no report. The script reads each blob that it needs before
-# its first write, so a failed call of git writes nothing. A path of the base or the target that
+# its first write, so a failed call of git writes nothing; a failed write of the file system is
+# exit 3 too, and can leave the writes before it. A path of the base or the target that
 # differs between them and holds whitespace is could not run, before any write: the starter has
 # no such path, and a line of the report could not name it.
 #
@@ -112,10 +119,15 @@ export LC_ALL
 usage_line="usage: update-from-starter.sh --starter <clone> --copy <root>"
 usage_line="$usage_line [--from <release or commit>] [--to <release>] [--plan]"
 usage() { echo "$usage_line" >&2; echo "update: usage error: $*"; exit 2; }
-# refuse <reason> - a stop that the person fixes in the call or in the copy: exit 2, with no usage
-# line.
+# refuse <reason>: exits 2 for a stop that the person fixes in the call or in the copy, with no
+# usage line.
 refuse() { echo "update: usage error: $*"; exit 2; }
 could_not_run() { echo "update: could not run: $*"; exit 3; }
+
+# The forms of the release tags and of the version file are in lib/release-forms.sh, beside this
+# script: one_line, is_version and is_tag.
+case "$0" in */*) here="${0%/*}" ;; *) here=. ;; esac
+. "$here/lib/release-forms.sh" || could_not_run "cannot read $here/lib/release-forms.sh"
 
 starter="" copy="" from="" to="" plan=0
 while [ $# -gt 0 ]; do
@@ -154,27 +166,7 @@ git -C "$starter" rev-parse --git-dir > /dev/null 2>&1 ||
 
 # --- The from-release ---------------------------------------------------------------------------
 
-# one_line <file> - prints the line of the file when the file holds one line, one newline at the
-# end, and no other byte; else fails. The same rule as the release check.
-one_line() {
-  local line=""
-  IFS= read -r line < "$1" || return 1
-  [ "$(($(wc -c < "$1")))" -eq "$((${#line} + 1))" ] || return 1
-  printf '%s' "$line"
-}
-
-# is_tag <text> - true when the text is a release tag v<H>.<N>: H and N in decimal digits with no
-# leading zero, and H 1 or more. Sets tag_h and tag_n. The same rule as the release check.
-is_tag() {
-  local rest
-  case "$1" in v*.*) ;; *) return 1 ;; esac
-  rest="${1#v}"
-  tag_h="${rest%%.*}" tag_n="${rest#*.}"
-  case "$tag_h" in '' | 0* | *[!0123456789]*) return 1 ;; esac
-  case "$tag_n" in '' | 0?* | *[!0123456789]*) return 1 ;; esac
-}
-
-# tag_commit <tag> - prints the commit of the tag of the starter; fails when the tag is missing.
+# tag_commit <tag>: prints the commit of the tag of the starter; fails when the tag is missing.
 tag_commit() { git -C "$starter" rev-parse --verify --quiet "refs/tags/$1^{commit}"; }
 
 # The release record of the copy names its release. A copy with no record names its from-release
@@ -214,8 +206,7 @@ if [ -n "$from_tag" ]; then
 else
   from_h=""
   if git -C "$starter" cat-file blob "$base:HARNESS_VERSION" > "$tmp/version" 2> /dev/null; then
-    from_h="$(one_line "$tmp/version")" || from_h=""
-    case "$from_h" in '' | 0* | *[!0123456789]*) from_h="" ;; esac
+    from_h="$(one_line "$tmp/version")" && is_version "$from_h" || from_h=""
   fi
 fi
 
@@ -233,6 +224,7 @@ mkdir "$tmp/blob" || could_not_run "cannot make a temporary folder"
 
 nl='
 '
+tab="$(printf '\t')"
 
 # --- The releases in the range ------------------------------------------------------------------
 
@@ -368,6 +360,9 @@ git -C "$starter" diff-tree -r -z --no-renames "$base" "$target" > "$tmp/diff" |
 git -C "$starter" ls-tree -r -d -z --name-only "$base" > "$tmp/folders" ||
   could_not_run "git ls-tree failed for '$from'"
 base_folders="$nl$(tr '\000' '\n' < "$tmp/folders")$nl"
+git -C "$starter" ls-tree -r -d -z --name-only "$target" > "$tmp/folders" ||
+  could_not_run "git ls-tree failed for '$to'"
+target_folders="$nl$(tr '\000' '\n' < "$tmp/folders")$nl"
 
 # --- Decide each path, and write nothing --------------------------------------------------------
 
@@ -379,7 +374,7 @@ n_wr=0          # the paths to write: wr_path[i], wr_mode[i], wr_src[i]
 
 line() { lines="$lines$1$nl"; }
 
-# fetch <oid> - the blob of the starter in $tmp/blob/<oid>.
+# fetch <oid>: the blob of the starter in $tmp/blob/<oid>.
 fetch() {
   [ -f "$tmp/blob/$1" ] && return 0
   git -C "$starter" cat-file blob "$1" > "$tmp/blob/$1.part" &&
@@ -387,12 +382,14 @@ fetch() {
     could_not_run "git cat-file failed for the blob $1 of '$path'"
 }
 
-# walk <path> - reads the folders of the path in the copy, from the root down. Sets gone to the
+# walk <path>: reads the folders of the path in the copy, from the root down. Sets gone to the
 # highest folder that the copy does not have and that is a folder in the base, or blocked to the
-# first folder that the copy has as a file or a symlink, and that this update does not remove.
+# first folder that the copy has as a file or a symlink, and that this update does not remove,
+# or replaced to the first folder that the copy has as a file or a symlink that this update
+# removes: the copy then has no entry of the path.
 walk() {
   local rest="$1" d=""
-  gone="" blocked=""
+  gone="" blocked="" replaced=""
   while :; do
     case "$rest" in */*) ;; *) return 0 ;; esac
     d="${d:+$d/}${rest%%/*}"
@@ -400,7 +397,7 @@ walk() {
     if [ -d "$copy/$d" ] && [ ! -L "$copy/$d" ]; then
       continue
     elif [ -e "$copy/$d" ] || [ -L "$copy/$d" ]; then
-      case "$removing" in *"$nl$d$nl"*) return 0 ;; esac
+      case "$removing" in *"$nl$d$nl"*) replaced="$d"; return 0 ;; esac
       blocked="$d"
       return 0
     else
@@ -410,42 +407,77 @@ walk() {
   done
 }
 
-# copy_state <path> - sets cstate to the entry of the path in the copy: "-" when the copy does
-# not have it, "<mode> <oid>" for a file or a symlink as git would record it, "folder" for a
-# folder, and "other" for another kind of file. A symlink is read with readlink, and never
+# read_copy_entry <path>: sets copy_entry to the entry of the path in the copy: "-" when the
+# copy does not have it, "<mode> <oid>" for a file or a symlink as git would record it, "folder"
+# for a folder, and "other" for another kind of file. A symlink is read with readlink, and never
 # followed.
-copy_state() {
+read_copy_entry() {
   local f="$copy/$1" perm mode oid
   if [ -L "$f" ]; then
     oid="$(printf '%s' "$(readlink "$f")" | git hash-object --stdin)" ||
       could_not_run "git hash-object failed for '$1'"
-    cstate="120000 $oid"
+    copy_entry="120000 $oid"
   elif [ -f "$f" ]; then
     perm="$(ls -ld "$f")"
     case "${perm:3:1}" in x | s) mode=100755 ;; *) mode=100644 ;; esac
     oid="$(cd "$copy" && git hash-object -- "$1" 2> /dev/null)" ||
       could_not_run "git hash-object failed for '$1'"
-    cstate="$mode $oid"
+    copy_entry="$mode $oid"
   elif [ -d "$f" ]; then
-    cstate=folder
+    copy_entry=folder
   elif [ -e "$f" ]; then
-    cstate=other
+    copy_entry=other
   else
-    cstate=-
+    copy_entry=-
   fi
 }
 
-# clash <kind> - the path is a conflict of this kind, and the copy file stays as it is.
+# under <set> <path>: true when a folder of the path is a line of the set.
+under() {
+  local d="$2"
+  while case "$d" in */*) true ;; *) false ;; esac; do
+    d="${d%/*}"
+    case "$1" in *"$nl$d$nl"*) return 0 ;; esac
+  done
+  return 1
+}
+
+# holds_base_folder <folder>: true when the copy holds the folder of the base as a whole: each
+# file, symlink and folder that git tracks below it in the base, with the same entry, and no
+# other path below it, also none that git ignores. The update can then replace the folder, and
+# no file of the owner goes.
+holds_base_folder() {
+  local folder="$1" entry sub n=0 found
+  git -C "$starter" ls-tree -r -t -z "$base:$folder" > "$tmp/held" ||
+    could_not_run "git ls-tree failed for the folder '$folder' of '$from'"
+  while IFS= read -r -d '' entry; do
+    sub="$folder/${entry#*"$tab"}"
+    n=$((n + 1))
+    set -- ${entry%%"$tab"*}
+    case "$2" in
+      tree) [ -d "$copy/$sub" ] && [ ! -L "$copy/$sub" ] || return 1 ;;
+      blob) read_copy_entry "$sub"; [ "$copy_entry" = "$1 $3" ] || return 1 ;;
+      *) return 1 ;;
+    esac
+  done < "$tmp/held"
+  find "$copy/$folder" -mindepth 1 -print0 > "$tmp/found" 2> /dev/null || return 1
+  found="$(($(tr -cd '\000' < "$tmp/found" | wc -c)))"
+  [ "$found" -eq "$n" ]
+}
+
+# clash <kind>: the path is a conflict of this kind, and the copy file stays as it is.
 clash() { conflict=$((conflict + 1)); line "conflict $path $1"; }
 
-# write_later <mode> <source> - writes the path in the copy with the mode and the content of the
-# source file; with no source, it sets only the executable bit of the mode.
+# write_later <mode> <source>: writes the path in the copy with the mode and the content of the
+# source file. The source $mode_only keeps the content of the copy, and sets only the executable
+# bit of the mode.
+mode_only=""
 write_later() {
   wr_path[n_wr]="$path" wr_mode[n_wr]="$1" wr_src[n_wr]="$2"
   n_wr=$((n_wr + 1))
 }
 
-# is_binary <file> - git reads a file as not text when its first 8000 bytes hold a NUL byte.
+# is_binary <file>: git reads a file as not text when its first 8000 bytes hold a NUL byte.
 is_binary() {
   local all text
   all="$(($(head -c 8000 "$1" | wc -c)))"
@@ -453,7 +485,7 @@ is_binary() {
   [ "$all" -ne "$text" ]
 }
 
-# kind_of <mode> - file or symlink, as the mode of git says; another mode is other.
+# kind_of <mode>: file or symlink, as the mode of git says; another mode is other.
 kind_of() {
   case "$1" in
     100644 | 100755) echo file ;;
@@ -464,6 +496,7 @@ kind_of() {
 
 skipped_folders="$nl"
 blocked_folders="$nl"
+kept_folders="$nl"   # each folder of the base that the copy keeps in the place of a file
 n_merge=0
 
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
@@ -473,15 +506,17 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
       could_not_run "the starter path '$path' has whitespace, and a report line cannot name it" ;;
   esac
   set -- $meta
-  mb="${1#:}" mt="$2" ob="$3" ot="$4"
-  B=- T=-
-  [ "$mb" = 000000 ] || B="$mb $ob"
-  [ "$mt" = 000000 ] || T="$mt $ot"
+  base_mode="${1#:}" target_mode="$2" base_oid="$3" target_oid="$4"
+  base_entry=- target_entry=-
+  [ "$base_mode" = 000000 ] || base_entry="$base_mode $base_oid"
+  [ "$target_mode" = 000000 ] || target_entry="$target_mode $target_oid"
 
+  # A folder that the copy keeps in the place of a file of the target: its line is given.
+  under "$kept_folders" "$path" && continue
   walk "$path"
   if [ -n "$gone" ]; then
     # A folder that the copy removed as a whole stays removed: one line for the folder.
-    [ "$T" = - ] && continue
+    [ "$target_entry" = - ] && continue
     case "$skipped_folders" in *"$nl$gone$nl"*) continue ;; esac
     skipped_folders="$skipped_folders$gone$nl"
     skipped=$((skipped + 1)); line "skipped $gone/"
@@ -489,41 +524,66 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   fi
   if [ -n "$blocked" ]; then
     # A folder that the copy made a file or a symlink: one conflict line for the folder.
-    [ "$T" = - ] && continue
+    [ "$target_entry" = - ] && continue
     case "$blocked_folders" in *"$nl$blocked$nl"*) continue ;; esac
     blocked_folders="$blocked_folders$blocked$nl"
     conflict=$((conflict + 1)); line "conflict $blocked type"
     continue
   fi
 
-  copy_state "$path"
-  [ "$cstate" = "$T" ] && continue
+  if [ -n "$replaced" ]; then copy_entry=-; else read_copy_entry "$path"; fi
+  [ "$copy_entry" = "$target_entry" ] && continue
   # A folder in the place of a file that the target removed: the copy has no file there, as the
   # target. The files in the folder are paths of their own.
-  [ "$cstate" = folder ] && [ "$T" = - ] && continue
-  case "$mb $mt" in *160000*) clash type; continue ;; esac
-  if [ "$cstate" = "$B" ]; then
-    if [ "$T" = - ]; then
+  [ "$copy_entry" = folder ] && [ "$target_entry" = - ] && continue
+  case "$base_mode $target_mode" in *160000*) clash type; continue ;; esac
+  # A folder of the base that the target makes a file or a symlink. A copy that holds the folder
+  # of the base as a whole takes the target, and each path below the folder is removed as a path
+  # of its own. Else the copy keeps its folder as it is, and nothing below it changes.
+  if [ "$copy_entry" = folder ] && [ "$base_entry" = - ]; then
+    case "$base_folders" in
+      *"$nl$path$nl"*)
+        if holds_base_folder "$path"; then
+          fetch "$target_oid"
+          write_later "$target_mode" "$tmp/blob/$target_oid"
+          added=$((added + 1)); line "added $path"
+        else
+          kept_folders="$kept_folders$path$nl"
+          clash type
+        fi
+        continue ;;
+    esac
+  fi
+  if [ "$copy_entry" = "$base_entry" ]; then
+    if [ "$target_entry" = - ]; then
       rm_path[n_rm]="$path"; n_rm=$((n_rm + 1))
       removing="$removing$path$nl"
       removed=$((removed + 1)); line "removed $path"
     else
-      fetch "$ot"
-      write_later "$mt" "$tmp/blob/$ot"
-      if [ "$B" = - ]; then added=$((added + 1)); line "added $path"
+      fetch "$target_oid"
+      write_later "$target_mode" "$tmp/blob/$target_oid"
+      if [ "$base_entry" = - ]; then added=$((added + 1)); line "added $path"
       else taken=$((taken + 1)); line "taken $path"; fi
     fi
     continue
   fi
 
   # Each side changed the path.
-  case "$cstate" in folder | other) clash type; continue ;; esac
-  if [ "$B" = - ]; then clash both-added; continue; fi
-  if [ "$T" = - ]; then clash removed-in-target; continue; fi
-  if [ "$cstate" = - ]; then clash removed-in-copy; continue; fi
-  mc="${cstate%% *}" oc="${cstate#* }"
-  kind="$(kind_of "$mb")"
-  if [ "$kind" != "$(kind_of "$mt")" ] || [ "$kind" != "$(kind_of "$mc")" ]; then
+  case "$copy_entry" in folder | other) clash type; continue ;; esac
+  if [ "$base_entry" = - ]; then clash both-added; continue; fi
+  if [ "$target_entry" = - ]; then
+    # A file that the target makes a folder: the type changed. Its one line is given here, so
+    # the paths below it give none.
+    case "$target_folders" in
+      *"$nl$path$nl"*) blocked_folders="$blocked_folders$path$nl"; clash type; continue ;;
+    esac
+    clash removed-in-target
+    continue
+  fi
+  if [ "$copy_entry" = - ]; then clash removed-in-copy; continue; fi
+  copy_mode="${copy_entry%% *}" copy_oid="${copy_entry#* }"
+  kind="$(kind_of "$base_mode")"
+  if [ "$kind" != "$(kind_of "$target_mode")" ] || [ "$kind" != "$(kind_of "$copy_mode")" ]; then
     clash type
     continue
   fi
@@ -531,25 +591,26 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
 
   # Two text files: the executable bit and the content each follow the three-way rule. The
   # executable bit has two values, so it never conflicts.
-  mode="$mc"
-  [ "$mc" != "$mb" ] || mode="$mt"
-  if [ "$oc" = "$ob" ]; then
-    fetch "$ot"
-    write_later "$mode" "$tmp/blob/$ot"
-  elif [ "$ot" = "$ob" ] || [ "$ot" = "$oc" ]; then
-    [ "$mode" != "$mc" ] || continue
-    write_later "$mode" ""
+  mode="$copy_mode"
+  [ "$copy_mode" != "$base_mode" ] || mode="$target_mode"
+  if [ "$copy_oid" = "$base_oid" ]; then
+    fetch "$target_oid"
+    write_later "$mode" "$tmp/blob/$target_oid"
+  elif [ "$target_oid" = "$base_oid" ] || [ "$target_oid" = "$copy_oid" ]; then
+    [ "$mode" != "$copy_mode" ] || continue
+    write_later "$mode" "$mode_only"
   else
-    fetch "$ob"
-    fetch "$ot"
-    if is_binary "$tmp/blob/$ob" || is_binary "$tmp/blob/$ot" || is_binary "$copy/$path"; then
+    fetch "$base_oid"
+    fetch "$target_oid"
+    if is_binary "$tmp/blob/$base_oid" || is_binary "$tmp/blob/$target_oid" ||
+      is_binary "$copy/$path"; then
       clash binary
       continue
     fi
     n_merge=$((n_merge + 1))
     result="$tmp/merge.$n_merge"
     (cd "$tmp" && git merge-file -p -q --diff3 -L copy -L "starter $from" -L "starter $to" \
-      "$copy/$path" "$tmp/blob/$ob" "$tmp/blob/$ot") > "$result" 2> "$tmp/merge.err"
+      "$copy/$path" "$tmp/blob/$base_oid" "$tmp/blob/$target_oid") > "$result" 2> "$tmp/merge.err"
     status=$?
     [ "$status" -le 127 ] ||
       could_not_run "git merge-file failed for '$path': $(head -n 1 "$tmp/merge.err")"
@@ -577,7 +638,7 @@ if [ "$plan" -eq 0 ]; then
   i=0
   while [ "$i" -lt "$n_wr" ]; do
     path="${wr_path[i]}" dest="$copy/${wr_path[i]}"
-    if [ -z "${wr_src[i]}" ]; then
+    if [ "${wr_src[i]}" = "$mode_only" ]; then
       case "${wr_mode[i]}" in 100755) chmod +x "$dest" ;; *) chmod a-x "$dest" ;; esac ||
         could_not_run "cannot set the mode of '$path'"
       i=$((i + 1))

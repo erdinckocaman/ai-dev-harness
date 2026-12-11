@@ -56,6 +56,7 @@ if [ "${1:-}" = "--tags" ]; then tags=1; shift; fi
 root="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 [ -d "$root" ] || usage
 . "$(dirname "$0")/lib/harness-versions.sh" || exit 2
+. "$(dirname "$0")/lib/release-forms.sh" || exit 2
 cd "$root" || exit 2
 LC_ALL=C
 export LC_ALL
@@ -77,31 +78,9 @@ record_form="$record_form is 1 or more), and one newline at the end"
 status=0
 bad() { printf 'FAIL: %s\n' "$*"; status=1; }
 
-# one_line <file>: prints the line of the file when the file holds one line, one newline at the
-# end, and no other byte; else fails. read succeeds only when a newline ends the first line, and
-# the byte count finds each other byte (a NUL byte, which read drops, too).
-one_line() {
-  local line=""
-  IFS= read -r line < "$1" || return 1
-  [ "$(($(wc -c < "$1")))" -eq "$((${#line} + 1))" ] || return 1
-  printf '%s' "$line"
-}
-
-# is_tag <text>: true when the text is a tag v<H>.<N>: H and N in decimal digits with no leading
-# zero, and H 1 or more (a Harness version). Sets tag_h and tag_n.
-is_tag() {
-  local rest
-  case "$1" in v*.*) ;; *) return 1 ;; esac
-  rest="${1#v}"
-  tag_h="${rest%%.*}" tag_n="${rest#*.}"
-  case "$tag_h" in '' | 0* | *[!0123456789]*) return 1 ;; esac
-  case "$tag_n" in '' | 0?* | *[!0123456789]*) return 1 ;; esac
-}
-
 # The version file: its form is the one of the interface check (docs/harness-interface.md, "The
-# version file").
-version="$(one_line HARNESS_VERSION 2>/dev/null)" || version=""
-case "$version" in '' | 0* | *[!0123456789]*) version="" ;; esac
+# version file"), in lib/release-forms.sh.
+version="$(one_line HARNESS_VERSION 2>/dev/null)" && is_version "$version" || version=""
 [ -n "$version" ] || bad "HARNESS_VERSION does not hold a Harness version (see the interface" \
   "check): the check cannot compare the release record with it"
 
@@ -212,15 +191,13 @@ table_value() {
       bad "$doc is missing: the check cannot read the table of the Harness versions"
     else
       table="$(harness_versions "$doc")"
-      case $? in
-        3) table=none
-          bad "$doc has no table of the Harness versions (a header row with the first cell" \
-            "'Harness version')" ;;
-        4) table=none
-          bad "the table of the Harness versions in $doc has no column '$HARNESS_VERSIONS_COLUMN'" ;;
-        *) table="$table
-" ;;
-      esac
+      if fault="$(harness_versions_fault "$?" "$doc")"; then
+        table=none
+        bad "$fault"
+      else
+        table="$table
+"
+      fi
     fi
   fi
   [ "$table" != none ] || return 1
