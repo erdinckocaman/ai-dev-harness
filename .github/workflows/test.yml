@@ -11,8 +11,9 @@
 # Both jobs hold the same tools. A setup step can download an interpreter; an operation never
 # does.
 #
-# The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders
-# and the routes. Every test step runs, also after a failed one, so one run reports every
+# The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders,
+# the routes, and the interface check (the version file, the interface document and the callable
+# skills are in step). Every test step runs, also after a failed one, so one run reports every
 # failing script; one failure fails the job.
 name: test
 
@@ -72,6 +73,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-check-stacks.sh
 
+      - name: Interface check
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-check-interface.sh
+
       - name: Data checks
         if: ${{ !cancelled() }}
         run: |
@@ -79,6 +84,7 @@ jobs:
           /bin/bash scripts/check-skills.sh || status=1
           /bin/bash scripts/check-stacks.sh || status=1
           /bin/bash standards/check-routes.sh || status=1
+          /bin/bash scripts/check-interface.sh || status=1
           exit "$status"
 
       - name: Gate routes
@@ -170,6 +176,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/test-check-stacks.sh
 
+      - name: Interface check
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-interface.sh
+
       - name: Data checks
         if: ${{ !cancelled() }}
         run: |
@@ -177,6 +187,7 @@ jobs:
           bash scripts/check-skills.sh || status=1
           bash scripts/check-stacks.sh || status=1
           bash standards/check-routes.sh || status=1
+          bash scripts/check-interface.sh || status=1
           exit "$status"
 
       - name: Gate routes
