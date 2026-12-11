@@ -28,7 +28,7 @@
 # The executable bit follows the same three-way rule as the content. A symlink is compared by
 # its target, is written as a symlink, and is never followed, also as a folder of a path. The
 # content of a copy file is compared with the blobs as git compares it: git hash-object in the
-# copy. The release record is one more path, so a copy that did not edit it takes the target.
+# copy, with the filters and the line ends of the copy, as git diff sees the file. The release record is one more path, so a copy that did not edit it takes the target.
 #
 # The report: one line for each path that the script changed or could not change, in the order
 # of the paths, then the last line. A path is from the root of the copy; a folder ends with "/".
@@ -169,7 +169,7 @@ copy_state() {
   elif [ -f "$f" ]; then
     perm="$(ls -ld "$f")"
     case "${perm:3:1}" in x | s) mode=100755 ;; *) mode=100644 ;; esac
-    oid="$(cd "$copy" && git hash-object -- "$1")" ||
+    oid="$(cd "$copy" && git hash-object -- "$1" 2> /dev/null)" ||
       could_not_run "git hash-object failed for '$1'"
     cstate="$mode $oid"
   elif [ -d "$f" ]; then

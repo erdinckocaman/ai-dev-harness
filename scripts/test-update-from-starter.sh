@@ -372,6 +372,25 @@ else
   report ok "git sees no change of the project folder and of the notes"
 fi
 
+# --- The content as git compares it -------------------------------------------------------------
+
+# A checkout with core.autocrlf writes CRLF line ends, and git sees the file as equal to its blob.
+# The script compares as git does, so the file is taken, and is no merge or conflict.
+COPY="$SANDBOX/copy-crlf"
+make_copy "$COPY" v1.0
+git -C "$COPY" config core.autocrlf true
+put "$COPY/taken.txt" 'starter text 1\r\n'
+if git -C "$COPY" diff --quiet; then
+  report ok "git sees the copy file with CRLF as equal to its blob"
+else
+  report fail "git sees the copy file with CRLF as equal to its blob" "$(git -C "$COPY" diff)"
+fi
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+expect_rc 0 "a file that git sees as equal to the base: exit 0"
+expect_line "taken taken.txt" "a file that git sees as equal to the base is taken"
+expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+  "a file that git sees as equal to the base: the last line, with no warning of git before it"
+
 # --- The plan mode ------------------------------------------------------------------------------
 
 COPY="$SANDBOX/copy-plan"
