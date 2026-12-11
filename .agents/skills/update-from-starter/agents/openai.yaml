@@ -1,0 +1,5 @@
+interface:
+  display_name: "Update From Starter"
+  short_description: "Update this copy to a newer starter release"
+policy:
+  allow_implicit_invocation: false
