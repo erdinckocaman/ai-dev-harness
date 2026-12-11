@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # standards-gate.sh -- the standards gate (AGENTS.md invariant 2, kit/WORKFLOW.md
-# invariant 1, docs/adr/0003).
+# invariant 1, docs/adr/0003, docs/adr/0008).
 #
 # The gate blocks an edit to a file in a guarded path until the session has read
 # every guideline file that the edited path routes to.
@@ -78,8 +78,9 @@
 #     tell which path to guard. The message names the variable and the form
 #     <project>:<path>.
 #   - HARNESS_SOURCE_REPO names a project with no folder, or with no service.env,
-#     in this harness: each edit in the path of the override is blocked, and the
-#     message names the project. An edit outside the path passes.
+#     in this harness: each edit in the path of the override, and in each linked
+#     git worktree of it, is blocked, and the message names the project. An edit
+#     outside them passes.
 #   - The payload has no target path that the gate can read (it is not JSON, or
 #     the field has an unknown name), but its raw text names a guarded path (a
 #     SOURCE_REPO, the path of the override, or a linked git worktree of one of

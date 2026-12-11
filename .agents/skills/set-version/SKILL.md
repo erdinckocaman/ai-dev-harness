@@ -36,7 +36,9 @@ Change nothing.
   prints the current version.
 - `bump`, `bump patch`, `bump minor`, or `bump major`: pass it as given.
 - `X.Y.Z`: pass the exact strict semantic version.
-- `--repo <path>`: pass it on. Without it, the script targets `SOURCE_REPO` from `service.env`.
+- `--repo <path>`: pass it on. Without it, the script targets the path of the environment
+  variable `HARNESS_SOURCE_REPO` when its value `<project>:<path>` names the project, else
+  `SOURCE_REPO` from `service.env`.
 
 ## 3. Run the script
 

@@ -10,7 +10,8 @@ version covers. It is the one home of the table of the Harness versions, the tab
 callable skills, the form of the result block and the rule for a raise of the Harness version. A
 change of a part of the closed list ("What the Harness version covers") breaks an unattended
 caller that does not support the new Harness version. The interface check keeps the version
-file, this document and the callable skills in step (see "The interface check").
+file, this document and the callable skills in step (see "The interface check"). The reasons for
+each part are in `docs/adr/0008-harness-version-and-unattended-caller.md`.
 
 ## The version of this tree
 
@@ -65,7 +66,7 @@ The Harness version covers this closed list, and nothing else:
 | Part | Name and place | What a caller relies on |
 |---|---|---|
 | The version file | `HARNESS_VERSION` at the root of the copy | Its place and its form. They never change |
-| The Stack contract | The neutral entry points of the table "The operations" of `stacks/CONTRACT.md`: `kit/scripts/build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh`, and the script of the `new-project` skill | Their names, arguments, result lines and exit statuses, at the contract version of the pair |
+| The Stack contract | The six neutral entry points of the table "The operations" of `stacks/CONTRACT.md`: `kit/scripts/build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh`, and the script of the `new-project` skill, `.agents/skills/new-project/scripts/new-project.sh` | Their names, arguments, result lines and exit statuses, at the contract version of the pair |
 | The override | The environment variable `HARNESS_SOURCE_REPO`, with the value `<project>:<path>` (see "The override") | The name of the variable and the form of its value |
 | The project folder | `projects/<name>/service.env`, with the common keys `STACK`, `SOURCE_REPO` and `DEFAULT_BRANCH` (`kit/scripts/README.md`) | The place of `service.env`, and the common keys |
 | The gate connection | `.claude/settings.json` connects the gate script `hooks/standards-gate.sh` | The settings file that connects the gate, and the place of the gate script |
@@ -81,16 +82,22 @@ The Harness version covers this closed list, and nothing else:
   colon divides the value. An empty variable is the same as no variable.
 - **A value of the wrong form:** no colon, an empty part, a project name that is not a folder
   name, or a path that is not absolute.
-- **The neutral entry points.** The source repository of a call is `--repo`, else the path of the
-  override when its project is the project of the call, else `SOURCE_REPO`. An override for
-  another project has no effect on the call. A value of the wrong form stops each entry point
-  with exit 2, and the message names the variable and the form. A path that is not a folder is
-  exit 2.
+- **The neutral entry points.** The five entry points that take `--repo` read the override:
+  `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh`. The source
+  repository of a call is `--repo`, else the path of the override when its project is the
+  project of the call, else `SOURCE_REPO`. An override for another project has no effect on the
+  call. A value of the wrong form stops each of the five with exit 2, also with `--repo`, and
+  also for a call of another project. The message names the variable and the form. A path that
+  is not a folder is exit 2. The Stack script gets the source repository of the call in
+  `MS_KIT_REPO`, as before: the contract version does not change.
+- **The script of `new-project` and the hurl runner (`kit/scripts/run-suite.sh`) do not read the
+  override.**
 - **The standards gate adds, and never replaces.** The path of the override is one more guarded
   path of the named project, with the common routes and the routes of the Stack of that project.
   The `SOURCE_REPO` of each project stays guarded. A value of the wrong form blocks each edit of
-  the session.
-- **`new-project` and the hurl runner do not read the override.**
+  the session. A project with no folder or no `service.env` blocks each edit in the path. The
+  behavior of the gate is not in the closed list: the header of `hooks/standards-gate.sh` states
+  it, also the linked git worktrees that the gate guards.
 
 ## The callable skills
 
@@ -107,21 +114,31 @@ is callable.
 
 - **The arguments have a fixed form:** in the order of the table, separated by spaces. A spec
   file is the path of a `spec.md`, from the root of the harness.
+- **`to-spec`** takes no argument. Text after its name is a part of the conversation.
+- **`to-tickets`** takes the spec file. With no argument, it breaks the plan or the discussion
+  of the conversation.
 - **`implement-spec`** takes the spec file, then the options:
   - `--no-review`: the skill does not call `code-review`, and makes no fix round. Each other
     step holds: it closes the tickets, cleans the worktrees, and ends with its result.
   - `--on-current-branch`: the integration branch is the branch that is checked out at the
     start, in the source checkout for a service and in the harness for work on the harness. The
-    skill creates no integration branch, and switches to no other branch there.
+    skill creates no integration branch, and switches to no other branch there. A detached
+    `HEAD` is no branch: the skill stops.
+  - With no `--on-current-branch`, the skill creates the integration branch with the name of the
+    spec folder, or goes on with it when it exists from an earlier start.
   - In each mode, a ticket gets `Status: done` with its merge commit when its work is merged
     into the integration branch, in a commit of its own in the harness. A start works only the
     tickets with no terminal state. With no option, the skill reviews and fixes.
+  - The source checkout of a service is the path of the override when the override names the
+    project, else `SOURCE_REPO`.
 - **`code-review`** takes the fixed point (a commit, a branch, a tag or a merge base), and the
-  spec file when there is one.
+  spec file when there is one. A spec file of the argument comes before a spec that the skill
+  finds itself.
 - **No callable skill has a mode for the questions that it asks a person.** `to-spec` checks the
   seams with the user, `to-tickets` asks for the approval of the breakdown, and `code-review`
-  asks for a missing fixed point. A caller gives the inputs, and answers each question or
-  replaces it with a step of its own.
+  asks for a missing fixed point, and for the spec when it finds none. A caller gives the
+  inputs, and answers each question or replaces it with a step of its own. A question is not the
+  end of a skill: while the skill waits for the answer, its message has no result block.
 
 ## The sections of a callable skill
 
@@ -138,17 +155,19 @@ at the left margin, and ends at the next heading of level 1 or 2:
 The interface check finds a field only in this form: a line of a fenced block of the "Result"
 section that starts with the name of the field and a colon. A field that only the text names is
 not found. A skill that is not in the table has no "Result" section. For example, the two
-sections of `to-tickets`:
+sections of `to-tickets`, with the text after the template left out:
 
 ````markdown
 ## Arguments
 
 `/to-tickets <spec file>`. The spec file is the path of a `spec.md`, from the root of the
-harness.
+harness. With no argument, break the spec, the plan or the discussion of the conversation.
 
 ## Result
 
-End the last message with the result block, also when you stop before the end:
+End the last message of the skill with the result block. Give it in each case: at a terminal
+too, and also when you stop before the end of the skill. When you ask the user a question and
+wait for the answer, the skill has not ended: give the result block at the end of the skill.
 
 ```text
 result: to-tickets
@@ -164,7 +183,8 @@ tickets: <the path of each ticket file that you wrote, in the order of the numbe
 - **The form.** The last lines of the last message of a callable skill are the result block: one
   `name: value` line for each field, with no other line between them. The order is the three
   common fields, then the fields of the row of the skill, in the order of the table. Each field
-  is present, also with an empty value: then the line is the name and the colon.
+  is present, also with an empty value: then the line is the name and the colon. The last line
+  of the message is the line of the last field: no code fence surrounds the block.
 - **The skill prints the result block in each case:** also at a terminal, and also when it stops
   before its end. A skill has one behavior.
 - **The three common fields:**
@@ -172,21 +192,26 @@ tickets: <the path of each ticket file that you wrote, in the order of the numbe
   - `outcome` is `done` or `stopped`. `stopped` means that the skill did not reach its end.
   - `reason` is one line. It is empty when the outcome is `done`.
 - **The values.** A path starts at the root of the harness, and has no whitespace. A list
-  separates its items with one space. A count is a whole number.
+  separates its items with one space. A count is a whole number. A field is empty when the skill
+  stopped before it knew the value.
 - **The fields of each skill:**
-  - `to-spec`: `spec` is the path of the spec file that the skill wrote.
-  - `to-tickets`: `spec` is the path of the spec file. `tickets` lists the path of each ticket
-    file that the skill wrote, in the order of the numbers.
+  - `to-spec`: `spec` is the path of the spec file that the skill wrote, and empty when it wrote
+    none.
+  - `to-tickets`: `spec` is the path of the spec file, and empty when the skill broke a plan or
+    a discussion with no spec file. `tickets` lists the path of each ticket file that the skill
+    wrote, in the order of the numbers, and is empty when it wrote none.
   - `implement-spec`: `spec` is the path of the spec file. `branch` is the integration branch.
     `tickets-done` lists the tickets with the state `done`. `tickets-open` lists the tickets
-    with no terminal state. `review` is `done` or `skipped`. The outcome is `done` only when
-    `tickets-open` is empty.
-  - `code-review`: `fixed-point` is the fixed point of the review. `spec` is the path of the
-    spec file, or `none`. `standards-violations` is the count of the hard violations of the
-    Standards axis, `standards-judgements` the count of the judgement calls of the Standards
-    axis, and `spec-findings` the count of the findings of the Spec axis. The outcome is `done`
-    when the review ran, also with findings. The text before the result block is the review
-    report with its two headings.
+    with no terminal state. A `wontfix` ticket is in neither list. `review` is `done` when
+    `code-review` ran in this start, and `skipped` with `--no-review` or when the skill stopped
+    before its review step. The outcome is `done` only when `tickets-open` is empty.
+  - `code-review`: `fixed-point` is the fixed point of the review, as the caller or the user
+    gave it. `spec` is the path of the spec file that the Spec axis used, or `none`.
+    `standards-violations` is the count of the hard violations of the Standards axis,
+    `standards-judgements` the count of the judgement calls of the Standards axis, and
+    `spec-findings` the count of the findings of the Spec axis: `0` with no spec. The outcome
+    is `done` when the review ran, also with findings. The text before the result block is the
+    review report: its two headings `## Standards` and `## Spec`, and its one-line summary.
 - **A caller with a schema uses the same names.** The schema of a result stays with the caller.
   The harness fixes the names, the meaning and the value sets. A caller carries the review report
   of `code-review` in a field with the name `report`.

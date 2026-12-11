@@ -13,7 +13,47 @@ Every script works on one service project, `projects/<name>/` of the harness, an
 - without the flag, the script uses the project whose folder holds the working directory;
 - with neither, it stops with exit `2` and its usage.
 
-`--repo <path>` still overrides the source repository of `service.env`.
+## The source repository
+
+The five entry points that take `--repo` (`build.sh`, `test.sh`, `check.sh`, `set-version.sh`
+and `run-local.sh`) find the source repository of a call in this order:
+
+1. `--repo <path>`;
+2. else the path of the override `HARNESS_SOURCE_REPO`, when its project is the project of the
+   call;
+3. else `SOURCE_REPO` of the `service.env` of the project.
+
+- **The override** is the environment variable `HARNESS_SOURCE_REPO`. Its value has the form
+  `<project>:<path>`: the name of a project folder in `projects/`, a colon, and the absolute path
+  of the source checkout of that project. The first colon divides the value, so the path can
+  hold a colon. An empty variable is the same as no variable. An override for another project
+  has no effect on the call. Use it for a second checkout of a service: the entry points and
+  the standards gate then use that path, and `service.env` does not change.
+
+  ```bash
+  export HARNESS_SOURCE_REPO=orders-service:/work/checkouts/orders-service
+  scripts/build.sh --project orders-service
+  ```
+
+- **A value of the wrong form stops each of the five entry points with exit `2`,** also with
+  `--repo`, and also for a call of another project. The wrong forms are: no colon, an empty
+  part, a project name that is not a folder name, and a path that is not absolute. The message
+  names the variable and the form.
+- **A source repository that is not a folder** stops the entry point with exit `2`, and the
+  message says where the path came from. With no source repository, the message names the
+  three ways to give one.
+- **A Stack script sees no change.** It gets the source repository of the call in
+  `MS_KIT_REPO`, and `MS_KIT_SVC_SOURCE_REPO` stays the value of `service.env`
+  (`../../stacks/CONTRACT.md`, "How an entry point calls an operation").
+- **`new-project` and the hurl runner (`run-suite.sh`) do not read the override.**
+- **A linked git worktree needs `--repo`.** The override and `SOURCE_REPO` name one checkout.
+  In a linked git worktree of it, at another path, give the path of the worktree to each kit
+  script: `scripts/build.sh --project orders-service --repo <worktree>`, and the same for
+  `test.sh` and `check.sh`. The standards gate guards the worktree with no setting (the header
+  of `../../hooks/standards-gate.sh`).
+
+An unattended caller relies on the name of the variable and the form of its value
+(`../../docs/harness-interface.md`).
 
 ## `service.env`
 
@@ -46,8 +86,8 @@ table lists the common keys. The keys of a Stack are in the README of the Stack,
 
 | Key | Value | Read by |
 |---|---|---|
-| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` call the operation of the Stack. The standards gate applies the routes of the Stack, and blocks each edit in `SOURCE_REPO` when `STACK` is missing or names no Stack folder |
-| `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` overrides it) |
+| `STACK` | The name of the Stack folder in `stacks/` | Every kit script: the parser loads the manifest of the Stack; `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` call the operation of the Stack. The standards gate applies the routes of the Stack, and blocks each edit in the guarded paths of the service when `STACK` is missing or names no Stack folder |
+| `SOURCE_REPO` | Path of the source repository; a relative path is relative to the project folder | `build.sh`, `test.sh`, `run-local.sh`, `set-version.sh`, `check.sh` (`--repo` and `HARNESS_SOURCE_REPO` come first: "The source repository"); the standards gate guards it |
 | `DEFAULT_BRANCH` | `origin/HEAD` of the source repository | `check.sh`: the commit check runs over `origin/<DEFAULT_BRANCH>..HEAD`; the check of a Stack lists the changed files since it |
 
 ## `build.sh` — build a service
@@ -63,7 +103,7 @@ scripts/build.sh --project orders-service
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+| `--repo <path>` | the path of `HARNESS_SOURCE_REPO` for the project, else `SOURCE_REPO` | Source repo path ("The source repository") |
 
 Exit status: `0` built, `1` the build failed, `2` usage error, `3` could not run (for example a
 missing tool, or a tool that does not meet the pin of `TOOLCHAIN` in the manifest). The exit
@@ -102,7 +142,7 @@ start: passed
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+| `--repo <path>` | the path of `HARNESS_SOURCE_REPO` for the project, else `SOURCE_REPO` | Source repo path ("The source repository") |
 | `--timeout <seconds>` | `120` | The time limit of the wait for the health probe |
 | `--stop` | — | Stop the service that `run-local.sh` started, then exit |
 
@@ -158,7 +198,7 @@ scripts/test.sh --project orders-service <selector>...           # the selected 
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+| `--repo <path>` | the path of `HARNESS_SOURCE_REPO` for the project, else `SOURCE_REPO` | Source repo path ("The source repository") |
 
 The output gives a line for each test class and names each failed test. It ends with the total
 line, in one form for each Stack:
@@ -197,7 +237,7 @@ scripts/set-version.sh --project orders-service bump major      # 1.2.5 -> 2.0.0
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+| `--repo <path>` | the path of `HARNESS_SOURCE_REPO` for the project, else `SOURCE_REPO` | Source repo path ("The source repository") |
 
 - **Strict `MAJOR.MINOR.PATCH`.** The current version and an exact target must be plain
   numeric `X.Y.Z`. A qualifier such as `-SNAPSHOT` is refused, so the bump arithmetic has one
@@ -258,7 +298,7 @@ not run: <checks>]` or `check: could not run: <checks>`.
 | Flag | Default | Description |
 |---|---|---|
 | `--project <name>` | the project of the working directory | The service project |
-| `--repo <path>` | `SOURCE_REPO` | Source repo path |
+| `--repo <path>` | the path of `HARNESS_SOURCE_REPO` for the project, else `SOURCE_REPO` | Source repo path ("The source repository") |
 
 Exit status: `0` no violation, `1` a violation, `2` usage error, `3` a check could not run. A
 violation in either check is exit `1`, also when the other check could not run. A check that

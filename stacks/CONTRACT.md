@@ -495,11 +495,15 @@ entry points. The call has these steps:
 1. `entry_parse` takes `--project <name>`, `--repo <path>` and `-h`/`--help`. Each other
    argument goes to the operation, in order. Without `--project`, the project is the one
    whose folder holds the working directory.
-2. `entry_run <operation>` loads the `service.env` of the project through the one parser,
-   `kit/scripts/lib/service-env.sh`. The parser reads `STACK`, loads the manifest of that
-   Stack, compares the contract version, and checks each key.
-3. The source repository is `--repo`, else `SOURCE_REPO`. When it does not exist, the entry
-   point exits `2`.
+2. `entry_run <operation>` reads the override of the source checkout, `HARNESS_SOURCE_REPO`: a
+   value of the wrong form stops the entry point with exit `2`. Then it loads the `service.env`
+   of the project through the one parser, `kit/scripts/lib/service-env.sh`. The parser reads
+   `STACK`, loads the manifest of that Stack, compares the contract version, and checks each
+   key.
+3. The source repository is `--repo`, else the path of `HARNESS_SOURCE_REPO=<project>:<path>`
+   when its project is the project of the call, else `SOURCE_REPO`. When there is none, or
+   when it is not a folder, the entry point exits `2`. `kit/scripts/README.md`, "The source
+   repository", states the override.
 4. The entry point runs `stacks/<stack>/scripts/<operation>.sh` in the source repository,
    with the arguments of step 1. When the Stack has no executable script for the operation,
    the entry point exits `3`.
@@ -509,18 +513,23 @@ entry points. The call has these steps:
 An entry point that does more than call one operation calls the two steps itself: `check.sh`
 runs the commit check between them, and joins the two results (see "`check`").
 
+The order of step 3 is a part of the entry points, not of a Stack. The override did not change
+the contract version, which stays 1, and a Stack script sees no change: it gets the source
+repository of the call in `MS_KIT_REPO`, as before. The script of `new-project` does not read
+the override.
+
 The script gets its context in the environment. The script of `new-project` calls `detect` with
 the four variables of the Stack only (see "`detect`"):
 
 | Variable | Value |
 |---|---|
-| `MS_KIT_REPO` | The source repository, an absolute path: `--repo`, else `SOURCE_REPO` |
+| `MS_KIT_REPO` | The source repository of the call, an absolute path, in the order of step 3 |
 | `MS_KIT_PROJECT`, `MS_KIT_PROJECT_DIR` | The project name and its folder |
 | `MS_KIT_STACK`, `MS_KIT_STACK_DIR` | The Stack name and its folder |
 | `MS_KIT_LIB_DIR` | `kit/scripts/lib`, the helpers of the kit (see "The helpers of the kit") |
 | `MS_KIT_TOOLCHAIN` | `TOOLCHAIN` of the manifest |
 | `MS_KIT_START_TIMEOUT` | `run-local.sh` only: the time limit of the wait for the probe, in seconds (`--timeout`, else 120) |
-| `MS_KIT_SVC_<KEY>` | The value of each common key and each Stack key of `service.env`, empty when the file does not set it. A relative `SOURCE_REPO` is resolved against the project folder |
+| `MS_KIT_SVC_<KEY>` | The value of each common key and each Stack key of `service.env`, empty when the file does not set it. A relative `SOURCE_REPO` is resolved against the project folder. The override does not change `MS_KIT_SVC_SOURCE_REPO` |
 
 ## The sample repository
 
@@ -683,8 +692,10 @@ asserts its exit status and its output.
   tests the dispatch through `build.sh`, `test.sh`, `check.sh` and `set-version.sh`: the exit
   statuses, the join of the commit check and the Stack check, the bump arithmetic and the strict
   version form, the `STACK` errors,
-  the key errors, the manifest errors, the selectors that reach the Stack, and the context and
-  the helpers that a Stack script gets (the total line of `stack_test_result` among them). Through
+  the key errors, the manifest errors, the selectors that reach the Stack, the order of the
+  source repository (`--repo`, `HARNESS_SOURCE_REPO`, `SOURCE_REPO`) with each wrong form of
+  the override, and the context and the helpers that a Stack script gets (the total line of
+  `stack_test_result` among them). Through
   `run-local.sh` it tests the Stack with no pair (exit `2`), the flags `--stop` and `--timeout`,
   and with a stub Stack that has the pair, the helpers of `start` and `stop`: the time limit, a
   service that stops before it answers, a failure line in the log, a service that already runs,
@@ -698,8 +709,8 @@ asserts its exit status and its output.
   no pair, and the `service.env` from the common values and the value lines of `detect`. It
   names no real Stack.
 - **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core
-  (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack. It
-  needs git and no JDK.
+  (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack, also
+  in the checkout of the override. It needs git and no JDK.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
   the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`, in a throwaway
@@ -717,7 +728,8 @@ asserts its exit status and its output.
 - **The gate test,** `hooks/test-standards-gate.sh`, writes fixture Stacks and tests the routes
   of an edit: the common routes plus the routes of the Stack of each service that holds the
   path, and the block of each edit of a service with no valid `STACK` or whose Stack has no
-  route file. It names no real Stack.
+  route file. It also tests the guarded paths: the path of `HARNESS_SOURCE_REPO`, and each
+  linked git worktree of a guarded repository. It names no real Stack.
 
 The CI runs each of them in two jobs, on each push and each pull request: a macOS job with bash
 3.2 and the BSD tools, and a Linux job with the GNU tools. The Linux job runs in one container
@@ -733,6 +745,7 @@ bash kit/scripts/test-check.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
 bash hooks/test-standards-gate.sh
 bash scripts/test-check-stacks.sh
+bash scripts/test-check-interface.sh
 bash stacks/test-conformance.sh
 for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 ```
