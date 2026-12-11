@@ -90,7 +90,6 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$starter" ] || usage "--starter is missing"
 [ -n "$copy" ] || usage "--copy is missing"
-[ -n "$to" ] || usage "--to is missing"
 
 command -v git > /dev/null 2>&1 || could_not_run "git is not on PATH"
 # The git variables of the session name another repository; the script names its own.
@@ -167,11 +166,13 @@ fi
 
 # --- The target ---------------------------------------------------------------------------------
 
-# The target is a release tag of the starter, newer than the from-release (see "The releases in
-# the range").
-is_tag "$to" && target="$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$to^{commit}")" ||
-  refuse "the target '$to' is not a release tag of the starter: a tag v<H>.<N>"
-to_h="$tag_h" to_n="$tag_n"
+# The target is a release tag of the starter, newer than the from-release, and within the range
+# rule (see "The releases in the range"). With no target, the target is the newest release that
+# the range rule permits.
+if [ -n "$to" ]; then
+  is_tag "$to" && target="$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$to^{commit}")" ||
+    refuse "the target '$to' is not a release tag of the starter: a tag v<H>.<N>"
+fi
 
 mkdir "$tmp/blob" || could_not_run "cannot make a temporary folder"
 
@@ -194,7 +195,7 @@ if [ -z "$from_tag" ]; then
     could_not_run "git for-each-ref failed for the tags in the history of '$from'"
   merged="$nl$(cat "$tmp/merged")$nl"
 fi
-range=""
+newer=""        # the release tags that are newer than the from-release: "<H> <N> <tag>" lines
 while IFS= read -r ref; do
   is_tag "${ref#refs/tags/}" || continue
   if [ -n "$from_tag" ]; then
@@ -202,14 +203,37 @@ while IFS= read -r ref; do
   else
     case "$merged" in *"$nl$ref$nl"*) continue ;; esac
   fi
-  [ "$tag_h" -lt "$to_h" ] || { [ "$tag_h" -eq "$to_h" ] && [ "$tag_n" -le "$to_n" ]; } || continue
-  range="$range$tag_h $tag_n ${ref#refs/tags/}$nl"
+  newer="$newer$tag_h $tag_n ${ref#refs/tags/}$nl"
 done < "$tmp/tags"
-range="$(printf '%s' "$range" | sort -k1,1n -k2,2n | cut -d ' ' -f 3)"
-case "$nl$range$nl" in
-  *"$nl$to$nl"*) ;;
-  *) refuse "the target $to is not newer than the from-release $from" ;;
-esac
+
+# The range rule: an update crosses at most one raise of the Harness version. A release raises it
+# when its H is greater than the H of the release before it, and the release before the first
+# release of the range is the from-release. The walk finds the range of the target, and the
+# newest release that the rule permits.
+prev_h="$from_h" raises=0 raised="" range="" found=0 permitted="" permitted_range=""
+while read -r h n t; do
+  [ -n "$t" ] || continue
+  if [ -n "$prev_h" ] && [ "$h" -gt "$prev_h" ]; then
+    raises=$((raises + 1)) raised="$raised${raised:+, }$t"
+  fi
+  prev_h="$h" range="$range$t$nl"
+  [ "$raises" -gt 1 ] || permitted="$t" permitted_range="$range"
+  if [ "$t" = "$to" ]; then found=1; break; fi
+done <<NEWER
+$(printf '%s' "$newer" | sort -k1,1n -k2,2n)
+NEWER
+if [ -z "$to" ]; then
+  [ -n "$permitted" ] || refuse "no release of the starter is newer than $from"
+  to="$permitted" range="$permitted_range"
+  target="$(git -C "$starter" rev-parse --verify --quiet "refs/tags/$to^{commit}")" ||
+    could_not_run "git rev-parse failed for the release $to"
+else
+  [ "$found" -eq 1 ] || refuse "the target $to is not newer than the from-release $from"
+  [ "$raises" -le 1 ] ||
+    refuse "the range from $from to $to crosses more than one raise of the Harness version" \
+      "($raised): an update crosses at most one; the newest target that the range rule permits is" \
+      "$permitted"
+fi
 
 spec_line='Spec folders of the version before:'
 releases=""     # the report lines of the releases in the range

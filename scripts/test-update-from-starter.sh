@@ -266,9 +266,9 @@ before="$(snapshot "$COPY")"
 run_update
 expect_rc 2 "no argument is a usage error"
 expect_last "update: usage error: --starter is missing" "the result line names the missing argument"
-run_update --starter "$STARTER" --copy "$COPY" --from v1.0
-expect_rc 2 "no --to is a usage error"
-expect_last "update: usage error: --to is missing" "the result line names --to"
+run_update --starter "$STARTER" --from v1.0 --to v1.1
+expect_rc 2 "no --copy is a usage error"
+expect_last "update: usage error: --copy is missing" "the result line names --copy"
 run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to
 expect_rc 2 "an option with no value is a usage error"
 run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --fast
@@ -366,6 +366,48 @@ release v1.2 accepted" "an update across two releases: one line for each release
 expect_last "update: from v1.0 to v1.2: added 9, taken 18, removed 3, merged 0, conflict 0, skipped 0" \
   "an update across two releases: the last line"
 
+# --- The range rule and the default target -------------------------------------------------------
+
+# An update crosses at most one raise of the Harness version: v2.0 and v3.0 are raises. With no
+# target, the target is the newest release that the range rule permits.
+COPY="$SANDBOX/copy-raises"
+make_copy "$COPY" v1.2
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --to v3.0
+expect_rc 2 "a range across two raises: exit 2"
+expect_last "update: usage error: the range from v1.2 to v3.0 crosses more than one raise of the Harness version (v2.0, v3.0): an update crosses at most one; the newest target that the range rule permits is v2.1" \
+  "a range across two raises: the result line names the raises and the newest target it permits"
+run_update --starter "$STARTER" --copy "$COPY" --to v3.0 --plan
+expect_rc 2 "a range across two raises, in the plan mode: exit 2"
+expect_same "$before" "$(snapshot "$COPY")" "a range across two raises: no write"
+
+run_update --starter "$STARTER" --copy "$COPY"
+expect_rc 0 "no target: exit 0"
+expect_head "release v2.0 not accepted
+release v2.1 accepted" "no target: the target is the newest release before the second raise"
+for line in "taken STARTER_RELEASE" "taken HARNESS_VERSION" "added v2.md" "added docs/releases/v2.0.md" \
+  "added docs/releases/v2.1.md"; do
+  expect_line "$line" "no target: the line '$line'"
+done
+expect_last "update: from v1.2 to v2.1: added 3, taken 2, removed 0, merged 0, conflict 0, skipped 0" \
+  "no target: the last line names the default target"
+expect_text "$COPY/STARTER_RELEASE" 'v2.1\n' "no target: the record names the default target"
+
+commit "$COPY" "Update to v2.1"
+run_update --starter "$STARTER" --copy "$COPY"
+expect_rc 0 "no target, one raise ahead: exit 0"
+expect_head "release v3.0 accepted" "no target, one raise ahead: the target is the newest release"
+expect_last "update: from v2.1 to v3.0: added 1, taken 2, removed 0, merged 0, conflict 0, skipped 0" \
+  "no target, one raise ahead: the last line"
+
+commit "$COPY" "Update to v3.0"
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY"
+expect_rc 2 "no target, and no newer release: exit 2"
+expect_last "update: usage error: no release of the starter is newer than v3.0" \
+  "no target, and no newer release: the result line"
+expect_same "$before" "$(snapshot "$COPY")" "no target, and no newer release: no write"
+
 # --- A copy with no release record ---------------------------------------------------------------
 
 # A copy made from a commit of the starter before the first release has no release record. The
@@ -391,6 +433,18 @@ expect_last "update: from $PRE to v1.1: added 10, taken 16, removed 3, merged 0,
 expect_same "$(snapshot "$REF")" "$(snapshot "$COPY")" \
   "a commit as the from-release: the tree equals the target, with the project and the notes of the owner"
 expect_text "$COPY/STARTER_RELEASE" 'v1.1\n' "a copy with no release record gets the record of the target"
+
+# With a commit as the from-release and no target, the releases after the commit count; the version
+# file of the commit states Harness version 1, so v1.0 is no raise, v2.0 is one, and v3.0 a second.
+COPY="$SANDBOX/copy-norecord-default"
+make_copy "$COPY" "$PRE"
+run_update --starter "$STARTER" --copy "$COPY" --from "$PRE" --plan
+expect_rc 0 "a commit as the from-release and no target: exit 0"
+expect_head "release v1.0 accepted
+release v1.1 accepted
+release v1.2 accepted
+release v2.0 not accepted
+release v2.1 accepted" "a commit as the from-release and no target: the target is v2.1"
 
 run_update --starter "$STARTER" --copy "$COPY" --from v0.9 --to v1.1
 expect_rc 2 "a copy with no release record and an unknown from-release: exit 2"
