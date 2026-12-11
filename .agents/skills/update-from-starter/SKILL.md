@@ -82,8 +82,8 @@ The reasons of exit 2:
 
 ## 1. Check the copy
 
-Check each point, and change nothing. When a point fails, tell the person what to fix, and end
-the run.
+Read the arguments. Then check each point, and change nothing. When a point fails, tell the
+person what to fix, and end the run.
 
 - **The session is at the root of the copy:** `git rev-parse --show-cdup` prints an empty line.
 - **The default branch is checked out:** `git branch --show-current` prints it. The default
@@ -278,7 +278,8 @@ Tell the person:
 - each conflict, and its decision;
 - each update step by hand, done or skipped;
 - each check and each test, with its result;
-- that `STARTER_RELEASE` names `<to>`, and each path of a project folder that `git status
-  --short` lists, with the update step that changed it;
+- that `STARTER_RELEASE` names `<to>`;
+- each path in a project folder that `git status --short` lists, with the update step that
+  changed it;
 - that nothing is committed: review the change (`git status`, `git diff`), commit it, and open
   a pull request by the rule of the copy.
