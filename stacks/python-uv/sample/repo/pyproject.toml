@@ -1,0 +1,15 @@
+[project]
+name = "text-tools"
+version = "0.1.0"
+description = "The sample library of the Stack: two small text functions."
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

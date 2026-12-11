@@ -1,0 +1,2 @@
+# The environment of the check tool, which build makes (../scripts/lib/check-tool.sh).
+/env/

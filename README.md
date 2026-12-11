@@ -55,7 +55,8 @@ ai-dev-harness/
   .github/workflows/     CI: each test script on Linux and macOS, on every push and pull request
   scripts/               harness checks (check-skills.sh, check-stacks.sh and their tests)
   projects/<name>/       one folder per service: AGENTS.md, CLAUDE.md, service.env,
-                         CODEBASE.md, GLOSSARY.md, docs/adr/, acceptance-tests/, .scratch/;
+                         CODEBASE.md, GLOSSARY.md, docs/adr/, .scratch/, and
+                         acceptance-tests/ for a service that can start;
                          the code stays in its own repository
 ```
 
