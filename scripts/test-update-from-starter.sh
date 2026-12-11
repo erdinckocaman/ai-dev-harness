@@ -281,6 +281,15 @@ expect_rc 2 "a copy that is not a folder is a usage error"
 run_update --starter "$STARTER" --copy "$COPY" --from v0.9 --to v1.1
 expect_rc 2 "a from-release that the starter does not have is a usage error"
 expect_last "update: usage error: the starter has no release or commit 'v0.9'" "the result line names the from-release"
+mkdir -p "$SANDBOX/not-a-repo"
+run_update --starter "$STARTER" --copy "$SANDBOX/not-a-repo" --to v1.1
+expect_rc 2 "a copy that is not a git repository is a usage error"
+expect_last "update: usage error: the copy '$SANDBOX/not-a-repo' is not the root of a git work tree" \
+  "the result line names the copy that is not a git repository"
+run_update --starter "$STARTER" --copy "$COPY/projects" --to v1.1
+expect_rc 2 "a folder below the root of the copy is a usage error"
+expect_last "update: usage error: the copy '$COPY/projects' is not the root of a git work tree" \
+  "the result line names the folder below the root of the copy"
 expect_same "$before" "$(snapshot "$COPY")" "a usage error writes nothing"
 
 # --- The target ---------------------------------------------------------------------------------
@@ -365,6 +374,48 @@ expect_head "release v1.1 accepted
 release v1.2 accepted" "an update across two releases: one line for each release, in their order, first"
 expect_last "update: from v1.0 to v1.2: added 9, taken 18, removed 3, merged 0, conflict 0, skipped 0" \
   "an update across two releases: the last line"
+
+# --- Uncommitted changes -----------------------------------------------------------------------
+
+# The copy has uncommitted changes or untracked files in a path that git tracks in the base or in
+# the target: the script stops before any write. A path that only the copy has does not count.
+COPY="$SANDBOX/copy-dirty"
+make_copy "$COPY" v1.0
+dirty_line() {
+  local paths="paths"; [ "$1" != 1 ] || paths="path"
+  echo "update: usage error: the copy has uncommitted changes or untracked files in $1 $paths that the update compares (first: $2): commit or remove them before the update"
+}
+put "$COPY/README.md" '# Starter, changed\n'
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "an uncommitted change in a path that the release does not change: exit 2"
+expect_last "$(dirty_line 1 README.md)" "an uncommitted change: the result line names the path"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1 --plan
+expect_rc 2 "an uncommitted change, in the plan mode: exit 2"
+expect_same "$before" "$(snapshot "$COPY")" "an uncommitted change: no write"
+put "$COPY/new/dir/file.md" 'the owner wrote this\n'
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "an untracked file in a path that the target adds: exit 2"
+expect_last "$(dirty_line 2 README.md)" "two such paths: the result line counts them"
+git_q -C "$COPY" checkout -- README.md
+rm -r "$COPY/new"
+put "$COPY/taken.txt" 'staged by the owner\n'
+git_q -C "$COPY" add taken.txt
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "a staged change: exit 2"
+expect_last "$(dirty_line 1 taken.txt)" "a staged change: the result line names the path"
+git_q -C "$COPY" reset -q --hard
+rm "$COPY/owner.md"
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 2 "an uncommitted removal: exit 2"
+expect_last "$(dirty_line 1 owner.md)" "an uncommitted removal: the result line names the path"
+git_q -C "$COPY" checkout -- owner.md
+put "$COPY/own-draft.md" 'a draft of the owner\n'
+put "$COPY/projects/billing/draft.md" 'a draft of the owner\n'
+put "$COPY/own-notes.md" 'the notes of the owner, changed\n'
+run_update --starter "$STARTER" --copy "$COPY" --to v1.1
+expect_rc 0 "changes in paths that only the copy has: the update runs, exit 0"
+expect_text "$COPY/own-draft.md" 'a draft of the owner\n' "an untracked file of the owner stays"
 
 # --- The range rule and the default target -------------------------------------------------------
 

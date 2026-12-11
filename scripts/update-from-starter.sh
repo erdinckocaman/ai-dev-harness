@@ -101,6 +101,10 @@ trap 'rm -rf "$tmp"' EXIT
 copy="$(cd "$copy" && pwd -P)" || usage "the copy '$copy' cannot be entered"
 git -C "$starter" rev-parse --git-dir > /dev/null 2>&1 ||
   usage "the starter '$starter' is not a git repository"
+# The copy is the root of a git work tree: git status states its uncommitted changes.
+[ "$(git -C "$copy" rev-parse --is-inside-work-tree 2> /dev/null)" = true ] &&
+  [ -z "$(git -C "$copy" rev-parse --show-cdup 2> /dev/null)" ] ||
+  usage "the copy '$copy' is not the root of a git work tree"
 
 # --- The from-release ---------------------------------------------------------------------------
 
@@ -233,6 +237,32 @@ else
     refuse "the range from $from to $to crosses more than one raise of the Harness version" \
       "($raised): an update crosses at most one; the newest target that the range rule permits is" \
       "$permitted"
+fi
+
+# --- The stops before any write -----------------------------------------------------------------
+
+# The copy has uncommitted changes or untracked files in a path that the update compares: a path
+# that git tracks in the base or in the target. The work of the owner in progress never mixes with
+# the update. A path that only the copy has does not count. A change is what git diff sees, in the
+# working tree and in the index, as the rest of the script compares content: git status also lists
+# a file whose content git sees as equal (for example other line ends with core.autocrlf). An
+# untracked file is one that git ls-files lists as other, with the ignore rules of the copy.
+{ git -C "$starter" ls-tree --full-tree -r -z --name-only "$base" &&
+  git -C "$starter" ls-tree --full-tree -r -z --name-only "$target"; } > "$tmp/paths" ||
+  could_not_run "git ls-tree failed for '$from' and '$to'"
+tr '\000' '\n' < "$tmp/paths" | sort -u > "$tmp/compared"
+{ git --no-optional-locks -C "$copy" diff --name-only -z --no-renames --no-ext-diff --no-color &&
+  git --no-optional-locks -C "$copy" diff --cached --name-only -z --no-renames --no-ext-diff --no-color &&
+  git --no-optional-locks -C "$copy" ls-files --others --exclude-standard -z; } \
+  > "$tmp/changed.z" 2> "$tmp/changed.err" ||
+  could_not_run "git diff or git ls-files failed in the copy: $(head -n 1 "$tmp/changed.err")"
+tr '\000' '\n' < "$tmp/changed.z" | sort -u > "$tmp/changed"
+dirty="$(comm -12 "$tmp/compared" "$tmp/changed")"
+if [ -n "$dirty" ]; then
+  count="$(($(printf '%s\n' "$dirty" | wc -l)))" paths=paths
+  [ "$count" -ne 1 ] || paths=path
+  refuse "the copy has uncommitted changes or untracked files in $count $paths that the update" \
+    "compares (first: $(printf '%s\n' "$dirty" | head -n 1)): commit or remove them before the update"
 fi
 
 spec_line='Spec folders of the version before:'
