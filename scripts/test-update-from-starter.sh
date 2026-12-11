@@ -371,6 +371,28 @@ else
   report ok "git sees no change of the project folder and of the notes"
 fi
 
+# --- The plan mode ------------------------------------------------------------------------------
+
+COPY="$SANDBOX/copy-plan"
+make_owner_copy "$COPY"
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --plan
+expect_rc 1 "the plan mode with a conflict in the plan: exit 1"
+expect_same "$owner_report" "$out" "the plan mode prints the report that the update of the same copy gives"
+expect_same "$before" "$(snapshot "$COPY")" "the plan mode changes no file"
+plan_report="$out"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1
+expect_same "$plan_report" "$out" "the update after the plan prints the report of the plan"
+
+COPY="$SANDBOX/copy-plan-clean"
+make_copy "$COPY" v1.0
+before="$(snapshot "$COPY")"
+run_update --starter "$STARTER" --copy "$COPY" --from v1.0 --to v1.1 --plan
+expect_rc 0 "the plan mode with no conflict in the plan: exit 0"
+expect_last "update: from v1.0 to v1.1: added 7, taken 17, removed 3, merged 0, conflict 0, skipped 0" \
+  "the plan mode with no conflict: the last line"
+expect_same "$before" "$(snapshot "$COPY")" "the plan mode with no conflict changes no file"
+
 # ------------------------------------------------------------------------------------------------
 
 echo

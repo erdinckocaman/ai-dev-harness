@@ -4,11 +4,13 @@
 # of the owner of the copy.
 #
 # Usage: update-from-starter.sh --starter <clone> --copy <root> --from <revision> --to <revision>
+#          [--plan]
 #
 #   --starter <clone>    a local clone of the starter; the script only reads its objects
 #   --copy <root>        the root of the copy, the tree that the update writes
 #   --from <revision>    the base: the revision of the starter that the copy is at
 #   --to <revision>      the target: the revision of the starter that the copy takes
+#   --plan               decide each path and print the report, and write nothing
 #
 # The three trees are the starter at the base, the starter at the target, and the working tree of
 # the copy. The script compares only the paths that git tracks in the base or in the target, and
@@ -45,8 +47,10 @@
 #                      content
 #   removed-in-target  the target removed a path that the copy changed
 #   removed-in-copy    the copy removed a path that the target changed
+# The plan mode writes nothing, and prints the same report.
 #
-# Exit status: 0 the update wrote each change, with no conflict; 1 a conflict remains for the person; 2 a usage error, with the result line
+# Exit status: 0 the update wrote each change, with no conflict (in the plan mode: the plan has
+# no conflict); 1 a conflict remains for the person; 2 a usage error, with the result line
 # "update: usage error: <reason>"; 3 could not run, for example no git or a failed call of git,
 # with the result line "update: could not run: <reason>". The script reads each blob that it
 # needs before its first write, so a failed call of git writes nothing.
@@ -58,11 +62,11 @@ LC_ALL=C
 export LC_ALL
 
 usage_line="usage: update-from-starter.sh --starter <clone> --copy <root> --from <revision>"
-usage_line="$usage_line --to <revision>"
+usage_line="$usage_line --to <revision> [--plan]"
 usage() { echo "$usage_line" >&2; echo "update: usage error: $*"; exit 2; }
 could_not_run() { echo "update: could not run: $*"; exit 3; }
 
-starter="" copy="" from="" to=""
+starter="" copy="" from="" to="" plan=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --starter | --copy | --from | --to)
@@ -75,6 +79,7 @@ while [ $# -gt 0 ]; do
       esac
       shift 2
       ;;
+    --plan) plan=1; shift ;;
     *) usage "unknown argument '$1'" ;;
   esac
 done
@@ -295,40 +300,42 @@ done < "$tmp/diff"
 
 # --- Write --------------------------------------------------------------------------------------
 
-i=0
-while [ "$i" -lt "$n_rm" ]; do
-  path="${rm_path[i]}"
-  rm -f "$copy/$path" || could_not_run "cannot remove '$path'"
-  # The folders that the removal left empty go, as in a checkout of git.
-  d="$path"
-  while case "$d" in */*) true ;; *) false ;; esac; do
-    d="${d%/*}"
-    rmdir "$copy/$d" 2> /dev/null || break
-  done
-  i=$((i + 1))
-done
-i=0
-while [ "$i" -lt "$n_wr" ]; do
-  path="${wr_path[i]}" dest="$copy/${wr_path[i]}"
-  if [ -z "${wr_src[i]}" ]; then
-    case "${wr_mode[i]}" in 100755) chmod +x "$dest" ;; *) chmod a-x "$dest" ;; esac ||
-      could_not_run "cannot set the mode of '$path'"
+if [ "$plan" -eq 0 ]; then
+  i=0
+  while [ "$i" -lt "$n_rm" ]; do
+    path="${rm_path[i]}"
+    rm -f "$copy/$path" || could_not_run "cannot remove '$path'"
+    # The folders that the removal left empty go, as in a checkout of git.
+    d="$path"
+    while case "$d" in */*) true ;; *) false ;; esac; do
+      d="${d%/*}"
+      rmdir "$copy/$d" 2> /dev/null || break
+    done
     i=$((i + 1))
-    continue
-  fi
-  case "$path" in
-    */*) mkdir -p "$copy/${path%/*}" || could_not_run "cannot make the folder of '$path'" ;;
-  esac
-  if [ -e "$dest" ] || [ -L "$dest" ]; then
-    rm -f "$dest" || could_not_run "cannot replace '$path'"
-  fi
-  case "${wr_mode[i]}" in
-    120000) ln -s "$(cat "${wr_src[i]}")" "$dest" ;;
-    100755) cat "${wr_src[i]}" > "$dest" && chmod +x "$dest" ;;
-    *) cat "${wr_src[i]}" > "$dest" ;;
-  esac || could_not_run "cannot write '$path'"
-  i=$((i + 1))
-done
+  done
+  i=0
+  while [ "$i" -lt "$n_wr" ]; do
+    path="${wr_path[i]}" dest="$copy/${wr_path[i]}"
+    if [ -z "${wr_src[i]}" ]; then
+      case "${wr_mode[i]}" in 100755) chmod +x "$dest" ;; *) chmod a-x "$dest" ;; esac ||
+        could_not_run "cannot set the mode of '$path'"
+      i=$((i + 1))
+      continue
+    fi
+    case "$path" in
+      */*) mkdir -p "$copy/${path%/*}" || could_not_run "cannot make the folder of '$path'" ;;
+    esac
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+      rm -f "$dest" || could_not_run "cannot replace '$path'"
+    fi
+    case "${wr_mode[i]}" in
+      120000) ln -s "$(cat "${wr_src[i]}")" "$dest" ;;
+      100755) cat "${wr_src[i]}" > "$dest" && chmod +x "$dest" ;;
+      *) cat "${wr_src[i]}" > "$dest" ;;
+    esac || could_not_run "cannot write '$path'"
+    i=$((i + 1))
+  done
+fi
 
 printf '%s' "$lines"
 echo "update: from $from to $to: added $added, taken $taken, removed $removed, merged $merged," \
