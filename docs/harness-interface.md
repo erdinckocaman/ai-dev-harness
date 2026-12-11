@@ -154,7 +154,8 @@ at the left margin, and ends at the next heading of level 1 or 2:
 
 The interface check finds a field only in this form: a line of a fenced block of the "Result"
 section that starts with the name of the field and a colon. A field that only the text names is
-not found. A skill that is not in the table has no "Result" section. For example, the two
+not found. The check reads the three common fields from the list "The three common fields" of
+"The result block": the name in backticks at the start of each item. A skill that is not in the table has no "Result" section. For example, the two
 sections of `to-tickets`, with the text after the template left out:
 
 ````markdown
@@ -272,10 +273,11 @@ finding, 1 with a finding, and 2 on a usage error. It gives a finding when:
 - this document has no line of the pair, has it more than one time, or states a pair that
   differs from `HARNESS_VERSION` or from `MS_KIT_CONTRACT_VERSION` of the harness core;
 - a skill of the table of the callable skills is not in the catalog, has no "Arguments" section,
-  has no "Result" section, or has a "Result" section that does not name a field of its row;
+  has no "Result" section, or has a "Result" section that does not name a common field or a
+  field of its row;
 - a skill has a "Result" section and is not in the table.
 
-The check reads the table from this document, and the contract version from the harness core. It
-holds no copy of the table, of a field name or of a version. Its test,
+The check reads the table and the common fields from this document, and the contract version
+from the harness core. It holds no copy of the table, of a field name or of a version. Its test,
 `scripts/test-check-interface.sh`, builds small trees and asserts the exit status and the
 finding for each. The CI runs both, in each job.

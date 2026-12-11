@@ -13,10 +13,12 @@
 #     (kit/scripts/lib/service-env.sh);
 #   - a skill of the table of the callable skills in the document is not in the catalog
 #     (.agents/skills/<name>/SKILL.md), has no section "## Arguments", has no section
-#     "## Result", or has a Result section that does not name a field of its row;
+#     "## Result", or has a Result section that does not name a common field or a field of its
+#     row;
+#   - the document has no list of the common fields of a result block;
 #   - a skill of the catalog has a Result section and is not in the table.
-# The check reads the table from the document and the contract version from the core: it holds
-# no copy of the table, of a field name or of a version. Exit 0 prints "check-interface: OK";
+# The check reads the table and the common fields from the document, and the contract version
+# from the core: it holds no copy of the table, of a field name or of a version. Exit 0 prints "check-interface: OK";
 # exit 2 is a usage error.
 set -u
 
@@ -128,11 +130,28 @@ skill_facts() {
 }
 has() { printf '%s\n' "$facts" | grep -qxF -- "$1"; }
 
+# common_fields: the name of each common field of a result block, from the list of the interface
+# document under the line "- **The three common fields:**": the name in backticks at the start
+# of each item. A line in a fenced block is no part of the list.
+common_fields() {
+  awk '
+    /^```/ { fence = !fence; next }
+    fence { next }
+    $0 == "- **The three common fields:**" { list = 1; next }
+    list && /^  +- `[^`]+`/ { name = $0; sub(/^ +- `/, "", name); sub(/`.*/, "", name); print name; next }
+    list && /^   / { next }
+    list { exit }
+  ' "$doc"
+}
+
 # The callable skills: each skill of the table, and each skill with a Result section.
 if [ -f "$doc" ]; then
   rows="$(table_rows)"
   [ -n "$rows" ] || bad "$doc has no table of the callable skills (the header row" \
     "'| Skill | Arguments | Fields after the three common fields |')"
+  common="$(common_fields)"
+  [ -n "$common" ] || bad "$doc has no list of the three common fields (the line" \
+    "'- **The three common fields:**', then one item for each field)"
   listed=" "
   while read -r name fields; do
     [ -n "$name" ] || continue
@@ -148,7 +167,7 @@ if [ -f "$doc" ]; then
       bad "$file has no \"Result\" section (a line '## Result')"
       continue
     fi
-    for field in $fields; do
+    for field in $common $fields; do
       has "field $field" || bad "the \"Result\" section of $file does not name the field '$field'"
     done
   done <<ROWS

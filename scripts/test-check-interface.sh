@@ -50,6 +50,15 @@ This tree: Harness version 1, contract version 1.
 | `alpha` | None | `spec` |
 | `beta` | The spec file, `--fast` | `spec`, `tickets-done` |
 
+## The result block
+
+- **The three common fields:**
+  - `result` is the name of the skill.
+  - `outcome` is `done` or `stopped`.
+  - `reason` is one line. It is empty when the outcome is
+    `done`.
+- **The values.** A path starts at the root of the harness.
+
 The next section.
 DOC
   callable "$t" alpha spec
@@ -153,6 +162,25 @@ expect 1 "a skill with a Result section that the table does not list fails" "$t"
 t=$(new_tree no-table); replace "$t/$doc" '/^|/d'
 expect 1 "a document with no table of the callable skills fails" "$t" \
   "$doc has no table of the callable skills"
+
+# The three common fields: the check reads them from the list of the document.
+t=$(new_tree missing-common-field)
+replace "$t/$skills/beta/SKILL.md" '/^outcome:/d'
+expect 1 "a Result section with no line for a common field fails" "$t" \
+  "the \"Result\" section of $skills/beta/SKILL.md does not name the field 'outcome'"
+t=$(new_tree other-common-field)
+replace "$t/$doc" 's/^  - `reason` is one line/  - `trace` is one more field.\
+  - `reason` is one line/'
+expect 1 "a common field that the document adds is required" "$t" \
+  "the \"Result\" section of $skills/alpha/SKILL.md does not name the field 'trace'"
+t=$(new_tree renamed-common-field)
+replace "$t/$doc" 's/^  - `reason`/  - `why`/'
+replace "$t/$skills/alpha/SKILL.md" 's/^reason:/why:/'
+replace "$t/$skills/beta/SKILL.md" 's/^reason:/why:/'
+expect 0 "the common fields come from the document" "$t" "check-interface: OK"
+t=$(new_tree no-common-fields); replace "$t/$doc" '/^- \*\*The three common fields:\*\*$/d'
+expect 1 "a document with no list of the common fields fails" "$t" \
+  "$doc has no list of the three common fields"
 
 # The form in which a Result section names a field: a line of the fenced template.
 t=$(new_tree field-in-text)
