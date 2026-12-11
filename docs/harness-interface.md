@@ -7,11 +7,12 @@ works for a person at a terminal, and none needs a caller.
 
 This document lists all that an unattended caller relies on in a copy: all that the Harness
 version covers. It is the one home of the table of the Harness versions, the table of the
-callable skills, the form of the result block and the rule for a raise of the Harness version. A
-change of a part of the closed list ("What the Harness version covers") breaks an unattended
-caller that does not support the new Harness version. The interface check keeps the version
-file, this document and the callable skills in step (see "The interface check"). The reasons for
-each part are in `docs/adr/0008-harness-version-and-unattended-caller.md`.
+callable skills, the form of the result block, the rule for a raise of the Harness version, and
+the rule for the spec folders of the version before. A change of a part of the closed list ("What
+the Harness version covers") breaks an unattended caller that does not support the new Harness
+version. The interface check keeps the version file, this document and the callable skills in
+step (see "The interface check"). The reasons for each part are in
+`docs/adr/0008-harness-version-and-unattended-caller.md`.
 
 ## The version of this tree
 
@@ -60,8 +61,8 @@ in `kit/scripts/lib/service-env.sh`.
 | 1 | 1 | — | The first version: each part of the closed list, as this document states it |
 
 The column "Accepts the spec folders of the version before" states whether the callable skills of
-the version accept the spec folders and the tickets of the Harness version before it. The value
-set:
+the version accept the spec folders and the tickets of the Harness version before it (see "When
+the Harness version goes up"). The value set:
 
 - **`yes` or `no`** for a version after 1.
 - **`—`** for version 1, which has no version before. The character is the em dash (U+2014). A
@@ -267,10 +268,22 @@ review: skipped
   correction of wording does not. A change outside the closed list does not, for example a rule,
   a guideline or a route of the gate.
 - **A raise of the contract version raises the Harness version in the same change.**
+- **The callable skills of a Harness version accept the spec folders and the tickets of the
+  Harness version before it.** The work of an open spec folder thus continues after an update of
+  the copy to the next Harness version. An open spec folder is a spec folder with a ticket that
+  has no terminal state (`docs/agents/issue-tracker.md`). The rule covers one raise only: the
+  Harness version before, and no older version.
+- **A raise that changes the place or the form of the tracker files keeps a reader of the old
+  form in each callable skill that reads them.** The tracker files are a part of the closed list.
+- **When a raise cannot keep the rule,** its value in the table of the Harness versions is `no`,
+  and the release notes of its first release state `not accepted`. The owner of a copy then
+  completes or cancels each open spec folder before the update to that version. When the raise
+  keeps the rule, its value is `yes`.
 - **The change that raises the Harness version** writes the next whole number into
   `HARNESS_VERSION`, changes the line of the pair in "The version of this tree", adds a row to
-  the table of the Harness versions with what changed, and changes each part of this document
-  that changed. Then run the interface check.
+  the table of the Harness versions with the value of the column "Accepts the spec folders of the
+  version before" and what changed, and changes each part of this document that changed. Then run
+  the interface check.
 
 ## The interface check
 
