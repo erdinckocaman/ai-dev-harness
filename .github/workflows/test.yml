@@ -28,13 +28,14 @@
 # does.
 #
 # The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders,
-# the routes, the interface check (the version file, the interface document and the callable
-# skills are in step), and the release check (the release record, the version file, the release
-# notes and the table of the Harness versions are in step). The step runs the release check with no
-# option: it reads no tag. Only the release job runs the mode for the tags. The step "Update script" runs the
-# test of scripts/update-from-starter.sh, the three-way update of a copy of the starter, on
-# throwaway git repositories with no network. Every test step runs, also after a failed one, so
-# one run reports every failing script; one failure fails the job.
+# the routes, the interface check (the version file, the interface document with its table of the
+# Harness versions, and the callable skills are in step), and the release check (the release
+# record, the version file, the release notes and the table of the Harness versions are in step).
+# The step runs the release check with no option: it reads no tag. Only the release job runs the
+# mode for the tags. The step "Update script" runs the test of scripts/update-from-starter.sh, the
+# three-way update of a copy of the starter, on throwaway git repositories with no network. Every
+# test step runs, also after a failed one, so one run reports every failing script; one failure
+# fails the job.
 name: test
 
 on:
