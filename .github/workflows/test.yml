@@ -12,11 +12,12 @@
 # does.
 #
 # The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders,
-# the routes, and the interface check (the version file, the interface document and the callable
-# skills are in step). The step "Update script" runs the test of scripts/update-from-starter.sh,
-# the three-way update of a copy of the starter, on throwaway git repositories with no network.
-# Every test step runs, also after a failed one, so one run reports every failing script; one
-# failure fails the job.
+# the routes, the interface check (the version file, the interface document and the callable
+# skills are in step), and the release check (the release record, the version file, the release
+# notes and the table of the Harness versions are in step). The step "Update script" runs the
+# test of scripts/update-from-starter.sh, the three-way update of a copy of the starter, on
+# throwaway git repositories with no network. Every test step runs, also after a failed one, so
+# one run reports every failing script; one failure fails the job.
 name: test
 
 on:
@@ -79,6 +80,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-check-interface.sh
 
+      - name: Release check
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-check-release.sh
+
       - name: Update script
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-update-from-starter.sh
@@ -91,6 +96,7 @@ jobs:
           /bin/bash scripts/check-stacks.sh || status=1
           /bin/bash standards/check-routes.sh || status=1
           /bin/bash scripts/check-interface.sh || status=1
+          /bin/bash scripts/check-release.sh || status=1
           exit "$status"
 
       - name: Gate routes
@@ -186,6 +192,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/test-check-interface.sh
 
+      - name: Release check
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-release.sh
+
       - name: Update script
         if: ${{ !cancelled() }}
         run: bash scripts/test-update-from-starter.sh
@@ -198,6 +208,7 @@ jobs:
           bash scripts/check-stacks.sh || status=1
           bash standards/check-routes.sh || status=1
           bash scripts/check-interface.sh || status=1
+          bash scripts/check-release.sh || status=1
           exit "$status"
 
       - name: Gate routes

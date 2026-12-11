@@ -68,8 +68,9 @@ the Harness version goes up"). The value set:
 - **`—`** for version 1, which has no version before. The character is the em dash (U+2014). A
   hyphen or another dash is another value.
 
-The interface check reads this table: the header row as it is, the Harness version in the first
-column, and the value of the column "Accepts the spec folders of the version before". A cell of
+The interface check and the release check (`scripts/check-release.sh`) read this table: the
+header row as it is, the Harness version in the first column, and the value of the column
+"Accepts the spec folders of the version before". A cell of
 that column holds the value alone, with no backticks and no other text.
 
 ## What the Harness version covers
