@@ -43,8 +43,9 @@ Every run of the script ends on one exit status. Act on it the same way in every
 
 ## 1. Dry run
 
-Without a repository argument, ask the user for the path of the cloned repository and wait.
-Then run:
+Without a repository argument, ask the user for the path of the cloned repository and wait. The
+path is the top folder of the repository, or, for a repository that holds more than one service,
+the folder of the one service. Then run:
 
 ```bash
 .agents/skills/new-project/scripts/new-project.sh --dry-run [--name <name>] [--stack <stack>] <repository path>
