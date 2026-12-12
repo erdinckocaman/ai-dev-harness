@@ -301,10 +301,12 @@ run_operations() {
 }
 
 # answer_of <report> — the answer of detect in a dry-run report of new-project.sh: the
-# service.env values and the findings, without SOURCE_REPO, the path of the repository.
+# service.env values and the findings, without the common values that new-project finds itself
+# (SOURCE_REPO, the path; DEFAULT_BRANCH, from origin/HEAD) and without its finding on
+# DEFAULT_BRANCH.
 answer_of() {
   printf '%s\n' "$1" | sed -n '/^service.env values:$/,/^files in /p' \
-    | grep -vE '^(  SOURCE_REPO=|files in )'
+    | grep -vE '^(  SOURCE_REPO=|  DEFAULT_BRANCH=|  - `DEFAULT_BRANCH`|files in )'
 }
 
 # detect_operation <stack> — detect accepts the copy of the sample and gives a value line for
