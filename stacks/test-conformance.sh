@@ -300,11 +300,19 @@ run_operations() {
   version_operation "$stack"
 }
 
+# answer_of <report> — the answer of detect in a dry-run report of new-project.sh: the
+# service.env values and the findings, without SOURCE_REPO, the path of the repository.
+answer_of() {
+  printf '%s\n' "$1" | sed -n '/^service.env values:$/,/^files in /p' \
+    | grep -vE '^(  SOURCE_REPO=|files in )'
+}
+
 # detect_operation <stack> — detect accepts the copy of the sample and gives a value line for
-# each Stack key (SERVICE_ENV_KEYS of the manifest), and writes no file in it; detect refuses an
-# empty repository with exit 1. Each run is a dry run of new-project.sh with --stack.
+# each Stack key (SERVICE_ENV_KEYS of the manifest), and writes no file in it; it gives the same
+# answer for the same files in a folder below the top folder of a git repository; detect refuses
+# an empty repository with exit 1. Each run is a dry run of new-project.sh with --stack.
 detect_operation() {
-  local stack="$1" key repo="$tmp/$1/repo" empty="$tmp/$1-empty"
+  local stack="$1" key repo="$tmp/$1/repo" empty="$tmp/$1-empty" mono="$tmp/$1-mono" answer
   out="$(bash "$new_project" --dry-run --stack "$stack" "$repo" 2>&1)"; got=$?
   expect "$stack: detect accepts the sample repository" 0 "stack: $stack (given with --stack)" \
     "  $stack: accepts"
@@ -320,6 +328,28 @@ $out"
     ok "$stack: detect writes no file in the repository"
   else
     not_ok "$stack: detect writes no file in the repository" "$(git -C "$repo" status --porcelain --ignored 2>&1)"
+  fi
+
+  # The same files in a folder below the top folder of a repository of more than one service.
+  answer="$(answer_of "$out")"
+  mkdir -p "$mono"
+  cp -R "$repo" "$mono/service"
+  rm -rf "$mono/service/.git"
+  printf 'a repository of more than one service\n' > "$mono/README.md"
+  git_as_test init -q -b main "$mono" \
+    && git_as_test -C "$mono" add -A \
+    && git_as_test -C "$mono" commit -q -m "chore: add the service in a folder" \
+    || not_ok "$stack: the repository with the sample in a folder" "git failed"
+  out="$(bash "$new_project" --dry-run --stack "$stack" "$mono/service" 2>&1)"; got=$?
+  expect "$stack: detect accepts the sample in a folder below the top folder" 0 "  $stack: accepts"
+  if [ -n "$answer" ] && [ "$(answer_of "$out")" = "$answer" ]; then
+    ok "$stack: detect gives the same answer for the sample in a folder below the top folder"
+  else
+    not_ok "$stack: detect gives the same answer for the sample in a folder below the top folder" \
+      "at the top folder:
+$answer
+in a folder:
+$(answer_of "$out")"
   fi
 
   mkdir -p "$empty"
