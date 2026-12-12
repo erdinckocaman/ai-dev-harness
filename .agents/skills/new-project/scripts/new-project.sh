@@ -6,7 +6,9 @@
 # (stacks/CONTRACT.md, "detect"), and it names no Stack and no build tool.
 #
 # The script:
-#   1. stops when the repository is not the top folder of a git repository;
+#   1. stops when the repository is not in the work tree of a git repository: a path in no git
+#      repository, or in its .git folder. A folder below the top folder of a git repository is a
+#      repository too: one service of a repository that holds more than one;
 #   2. selects the Stack of the service (stacks/CONTRACT.md, "How a Stack is selected"): the
 #      Stack of --stack, else the one Stack whose detect accepts the repository. It stops
 #      before any write when no Stack accepts, when more than one accepts, and when a Stack
@@ -25,7 +27,8 @@
 # Usage:
 #   new-project.sh [--dry-run] [--name <project>] [--stack <stack>] <repository path>
 #
-#   <repository path>   The service's source repository (a leading ~/ is expanded).
+#   <repository path>   The service's source repository (a leading ~/ is expanded): the top
+#                       folder of a git repository, or a folder below it.
 #   --dry-run           Select the Stack, discover and report; write nothing.
 #   --name <project>    The project folder name. Default: the project whose service.env names
 #                       this repository and this Stack, else the repository folder name.
@@ -126,8 +129,10 @@ case "$repo_arg" in
 esac
 [ -d "$repo" ] || stop "no repository at $repo_arg."
 repo="$(cd "$repo" && pwd -P)"
-[ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" = "$repo" ] ||
-  stop "$repo is not the top folder of a git repository."
+# A folder below the top folder is the repository of one service: detect reads that folder only,
+# and DEFAULT_BRANCH comes from origin/HEAD of the git repository that holds it.
+git -C "$repo" rev-parse --show-toplevel >/dev/null 2>&1 ||
+  stop "$repo is not in the work tree of a git repository."
 
 # --- The Stack --------------------------------------------------------------------------------
 # Each Stack answers for itself through its detect (stacks/CONTRACT.md, "detect"). Exactly one

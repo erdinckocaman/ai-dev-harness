@@ -77,10 +77,12 @@ Stack for it. The script of the `new-project` skill calls it to select the Stack
 .agents/skills/new-project/scripts/new-project.sh [--dry-run] [--name <project>] [--stack <stack>] <repository path>
 ```
 
-- **Input:** one argument, the path of the repository: the top folder of a git repository, as an
-  absolute path. There is no project yet, so the context has no project, no `MS_KIT_REPO` and no
-  `MS_KIT_SVC_` variable: only `MS_KIT_STACK`, `MS_KIT_STACK_DIR`, `MS_KIT_LIB_DIR` and
-  `MS_KIT_TOOLCHAIN` (see "How an entry point calls an operation").
+- **Input:** one argument, the path of the repository, as an absolute path: the top folder of a
+  git repository, or a folder below it (one service of a repository that holds more than one).
+  `detect` reads that folder as the repository, and gives the same answer as for a repository
+  with the same files at its top folder. There is no project yet, so the context has no project,
+  no `MS_KIT_REPO` and no `MS_KIT_SVC_` variable: only `MS_KIT_STACK`, `MS_KIT_STACK_DIR`,
+  `MS_KIT_LIB_DIR` and `MS_KIT_TOOLCHAIN` (see "How an entry point calls an operation").
 - **`detect` writes no file,** in the repository or elsewhere. It reads the repository content
   only.
 - **Exit `0`: the repository is a service of this Stack.** The output has two kinds of lines, and
@@ -104,12 +106,12 @@ Stack for it. The script of the `new-project` skill calls it to select the Stack
   Stack. A `detect` that needs a missing tool cannot answer, and the selection then stops for a
   person who uses only another Stack.
 
-`new-project` writes `service.env` from the common values that it finds itself (`SOURCE_REPO`,
-the path of the repository; `DEFAULT_BRANCH`, from `origin/HEAD`), the `STACK` value, and the
-value lines of `detect`, in their order. It records each finding in "Known limits" of the project
-`AGENTS.md`. It checks the output against this contract: a `detect` that exits `0` with a
-missing value line, a second value line for a key, a key that is not in `SERVICE_ENV_KEYS`, or
-any other line, cannot answer (see "How a Stack is selected").
+`new-project` writes `service.env` from the common values that it finds itself (`SOURCE_REPO`, the
+path of the repository; `DEFAULT_BRANCH`, from `origin/HEAD` of the git repository that holds it),
+the `STACK` value, and the value lines of `detect`, in their order. It records each finding in
+"Known limits" of the project `AGENTS.md`. It checks the output against this contract: a `detect`
+that exits `0` with a missing value line, a second value line for a key, a key that is not in
+`SERVICE_ENV_KEYS`, or any other line, cannot answer (see "How a Stack is selected").
 
 ### `build`
 
@@ -436,9 +438,9 @@ A Stack script can source `$MS_KIT_LIB_DIR/stack.sh`:
 | `stack_meets_pin <version> <pin>` | True when the version meets the pin |
 | `stack_result <operation> <status> [<reason>]` | Prints the result line and exits with the status |
 | `stack_test_result <tool status> <tests> <failures> <errors> <skipped>` | Prints the total line of `test` and exits: `0` when the test tool exited `0`, one test or more ran (`tests` minus `skipped`), and no test failed or erred; else `1`. A count that is not a number is exit `3` |
-| `changes_files <filter>` | Prints the files that the branch changes since the default branch (the merge base of `origin/<DEFAULT_BRANCH>` and `HEAD`), in the working tree: one path for each line, relative to the repository. `<filter>` is the letters of `git diff --diff-filter` (`A` added, `M` modified, `R` renamed, the new path, ...). With `A`, the untracked files that git does not ignore count as added |
-| `changes_old_files <filter>` | Prints `<status><tab><path>` for each file of the default branch that the working tree modifies (`M`), deletes (`D`) or renames (`R`): the path before the change |
-| `changes_commits`, `changes_base` | Print the commits `origin/<DEFAULT_BRANCH>..HEAD`, oldest first, and the merge base |
+| `changes_files <filter>` | Prints the files that the branch changes since the default branch (the merge base of `origin/<DEFAULT_BRANCH>` and `HEAD`), in the working tree: one path for each line, relative to the source repository (`MS_KIT_REPO`). `<filter>` is the letters of `git diff --diff-filter` (`A` added, `M` modified, `R` renamed, the new path, ...). With `A`, the untracked files that git does not ignore count as added. For a source repository in a folder below the top folder of its git repository, the files of that folder only: a file that moves into the folder is added, and a file that moves out is deleted |
+| `changes_old_files <filter>` | Prints `<status><tab><path>` for each file of the default branch that the working tree modifies (`M`), deletes (`D`) or renames (`R`): the path before the change, relative to the source repository, and only the files of a folder below the top folder, as for `changes_files` |
+| `changes_commits`, `changes_base` | Print the commits `origin/<DEFAULT_BRANCH>..HEAD`, oldest first, and the merge base. The commits are those of the whole git repository, also for a folder below the top folder: a commit belongs to the repository |
 | `stack_port_check <port>` | Returns 0 when no process accepts a connection on the local port; else 1, with the reason in `stack_port_reason` (the service that `start` started still runs, or another process holds the port) |
 | `stack_start <port> <probe path> <failure pattern> <command...>` | Starts the command in the background (`stack_launch`) and waits for the health probe, at most `MS_KIT_START_TIMEOUT` seconds. Returns 0 when the probe answered, after the lines `probe: <url> <200\|any>` and `log: <file>`. Returns 1, with the reason in `stack_start_reason`, when the service stops before it answers, when a line of its log matches the failure pattern (an extended regular expression; empty for none), or at the time limit; it then stops the service |
 | `stack_probe <port> [<path>]` | One HTTP GET on `127.0.0.1:<port>`: returns 0 for status 200 on the path, or with no path for any HTTP response on `/` |
@@ -675,8 +677,9 @@ asserts its exit status and its output.
   It then copies the sample repository into a temp folder, commits it, pushes it to a bare
   origin, and writes a project folder for it. Through the entry points it asserts: `detect`
   (a dry run of `new-project` with `--stack`) accepts the copy, gives a value line for each key
-  of `SERVICE_ENV_KEYS` and writes no file in it; `detect` refuses an empty repository with exit
-  `1`; `build.sh`
+  of `SERVICE_ENV_KEYS` and writes no file in it; `detect` accepts the same files in a folder
+  below the top folder of a git repository, and gives the same answer; `detect` refuses an empty
+  repository with exit `1`; `build.sh`
   exits `0` and ends with `build: passed`; `test.sh` exits `0` and its total line shows one
   test or more; `test.sh` with `TEST_SELECTOR` of the sample exits `0` and its total line shows
   one test or more; `check.sh` before `build.sh` exits `3` and names `build.sh`; `check.sh` after
@@ -704,13 +707,15 @@ asserts its exit status and its output.
   as `MS_KIT_PROJECTS_DIR` moves the projects folder. It is not a user setting.
 - **The test of `new-project`,** `.agents/skills/new-project/scripts/test-new-project.sh`, writes
   stub Stacks and tests the selection: one Stack accepts, none accepts, two accept, `--stack`,
-  one repository as two services of two Stacks, and each case of a Stack that cannot answer. It
+  one repository as two services of two Stacks, two services of two Stacks in two folders below
+  the top folder of one repository, and each case of a Stack that cannot answer. It
   also tests the files that `new-project` writes, for a Stack with the pair and for a Stack with
   no pair, and the `service.env` from the common values and the value lines of `detect`. It
   names no real Stack.
 - **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core
   (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack, also
-  in the checkout of the override. It needs git and no JDK.
+  in the checkout of the override, and for two services in two folders below the top folder of
+  one repository. It needs git and no JDK.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
   the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`, in a throwaway

@@ -5,8 +5,10 @@
 # The test writes a stub Stack in a temp folder (MS_KIT_STACKS_DIR). Its check script lists what
 # the changes helper gives it, and passes. Each case copies a small git repository whose branch
 # is one commit after origin/main, adds commits or changes, runs check.sh and asserts the exit
-# status and the finding line that starts with the rule ID. The join of the commit check and the
-# Stack check is tested in kit/scripts/test-dispatch.sh; the rules of a Stack in its own tests.
+# status and the finding line that starts with the rule ID. The cases of a service in a folder
+# below the top folder copy a repository of two services, one in each folder. The join of the
+# commit check and the Stack check is tested in kit/scripts/test-dispatch.sh; the rules of a
+# Stack in its own tests.
 #
 # Usage: bash kit/scripts/test-check.sh
 # Needs git. It needs no JDK, and it names no real Stack.
@@ -255,6 +257,87 @@ expect "changes_commits: the commits after origin/main" 0 '^stub commits: 2$'
 run no-default-branch
 expect "a changes helper prints the reason when there is no default branch" 3 \
   '^stub no base: no origin/main'
+
+# --- A service in a folder below the top folder ------------------------------------------------
+
+# One repository holds two services, orders and billing, each in a folder below the top folder.
+# The SOURCE_REPO of each project names the folder of its service. The check of each service
+# reads the changed files of its own folder only, with paths from that folder. The commits are
+# the commits of the repository: a commit belongs to all of it.
+# mono: one repository of more than one service (a monorepo).
+mono_tpl="$tmp/mono-template"
+mkdir -p "$mono_tpl/orders" "$mono_tpl/billing"
+for name in kept orders moved deleted leaving; do
+  printf 'the %s file of orders\n' "$name" > "$mono_tpl/orders/$name.txt"
+done
+for name in kept billing arriving; do
+  printf 'the %s file of billing\n' "$name" > "$mono_tpl/billing/$name.txt"
+done
+printf 'the readme of the repository\n' > "$mono_tpl/README.md"
+git_as_test init -q -b main "$mono_tpl"
+commit "$mono_tpl" "chore: initial services"
+git_as_test -C "$mono_tpl" update-ref refs/remotes/origin/main main
+git_as_test -C "$mono_tpl" checkout -q -b feature
+
+# mono_case <name> — copies the repository of two services, with the projects <name>-orders and
+# <name>-billing; prints the repo path.
+mono_case() {
+  local repo="$tmp/cases/$1" svc
+  mkdir -p "$tmp/cases"
+  cp -Rp "$mono_tpl" "$repo"
+  for svc in orders billing; do
+    mkdir -p "$MS_KIT_PROJECTS_DIR/$1-$svc"
+    printf 'STACK=stub\nSOURCE_REPO=%s\nDEFAULT_BRANCH=main\n' "$repo/$svc" \
+      > "$MS_KIT_PROJECTS_DIR/$1-$svc/service.env"
+  done
+  echo "$repo"
+}
+
+r=$(mono_case mono-markers)
+printf 'x=1\n<<<<<<< HEAD\nx=2\n=======\nx=3\n>>>>>>> other\n' > "$r/orders/orders.txt"
+printf '<<<<<<< HEAD\n' > "$r/billing/billing.txt"
+commit "$r" "feat: change both services"
+printf '>>>>>>> other\n' > "$r/orders/new.txt"
+run mono-markers-orders
+expect "a folder below the top folder: CORE-14 in a changed tracked file and an untracked file" 1 \
+  '^CORE-14  orders.txt:2: conflict marker' '^CORE-14  new.txt:1: '
+expect_no "a folder below the top folder: no file of the other service" 'billing'
+run mono-markers-billing
+expect "a folder below the top folder: the other service finds its own file" 1 \
+  '^CORE-14  billing.txt:1: '
+expect_no "a folder below the top folder: the other service reads no file of the first" \
+  'orders.txt|new.txt'
+
+r=$(mono_case mono-changes)
+echo two >> "$r/orders/orders.txt"
+git_as_test -C "$r" mv orders/moved.txt orders/renamed.txt
+git_as_test -C "$r" rm -q orders/deleted.txt
+git_as_test -C "$r" mv orders/leaving.txt billing/leaving.txt
+git_as_test -C "$r" mv billing/arriving.txt orders/arriving.txt
+echo two >> "$r/README.md"
+commit "$r" "feat: change, move and delete files of both services"
+echo two >> "$r/billing/billing.txt"
+commit "$r" "feat(billing): change only the billing file"
+printf 'the untracked file of orders\n' > "$r/orders/untracked.txt"
+printf 'the untracked file of billing\n' > "$r/billing/untracked-billing.txt"
+run mono-changes-orders
+expect "changes_files A in a folder: a file that moves in is added; untracked files count" 0 \
+  '^stub added: arriving.txt$' '^stub added: untracked.txt$'
+expect "changes_files ACMR in a folder: the changed, renamed and added files of the folder" 0 \
+  '^stub changed: orders.txt$' '^stub changed: renamed.txt$' '^stub changed: arriving.txt$' \
+  '^stub changed: untracked.txt$'
+expect "changes_old_files MDR in a folder: a file that moves out is deleted" 0 \
+  '^stub old: M orders.txt$' '^stub old: R moved.txt$' '^stub old: D deleted.txt$' \
+  '^stub old: D leaving.txt$'
+expect "changes_commits in a folder: the commits of the repository" 0 '^stub commits: 2$'
+expect_no "the changes helper in a folder: no file outside the folder, no path from the top" \
+  '^stub (added|changed|old): .*(billing|README|/)'
+run mono-changes-billing
+expect "the changes helper in the folder of the other service: its own files" 0 \
+  '^stub added: leaving.txt$' '^stub added: untracked-billing.txt$' \
+  '^stub changed: billing.txt$' '^stub old: M billing.txt$' '^stub old: D arriving.txt$'
+expect_no "the changes helper in the folder of the other service: no file of the first" \
+  '^stub (added|changed|old): .*(orders|renamed|moved|deleted|README|/)'
 
 # --- The override of the source checkout --------------------------------------------------------
 

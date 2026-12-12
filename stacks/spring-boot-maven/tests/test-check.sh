@@ -8,7 +8,8 @@
 # fixture, seeds a violation, runs check.sh and asserts the exit status and the rule ID in the
 # output. Two cases seed one violation of every Checkstyle and every ArchUnit rule, each in its
 # own file, and assert each rule ID on its file in one run. Other cases seed DB-11 and DB-12
-# (the migration check), the file header, and the precondition of check (build output).
+# (the migration check, also for a service in a folder below the top folder of a repository of
+# two services), the file header, and the precondition of check (build output).
 # The cases of the commit check of the harness core are in kit/scripts/test-check.sh.
 #
 # check never builds: the test first runs build.sh on a copy of the sample repository
@@ -762,6 +763,42 @@ r=$(new_case migration-deleted)
 rm "$r/src/main/resources/db/migration/V202601010000__create_orders.sql"
 commit "$r" "fix: drop the orders migration"
 expect 1 migration-deleted "DB-12  src/main/resources/db/migration/V202601010000__create_orders.sql: a migration of the default branch is changed (D)"
+
+# A service in a folder below the top folder of a repository that holds a second service: the
+# migration check reads the files of its own folder only, with paths from that folder.
+# mono: one repository of more than one service (a monorepo).
+mono="$tmp/cases/mono"
+mig=src/main/resources/db/migration
+mkdir -p "$mono"
+cp -Rp "$tpl" "$mono/orders"
+rm -rf "$mono/orders/.git"
+put "$mono/billing/$mig/V202601010000__create_invoices.sql" <<'EOF'
+CREATE TABLE invoices (id VARCHAR(36) PRIMARY KEY);
+EOF
+git -C "$mono" init -q -b main
+git -C "$mono" config user.email test@example.com
+git -C "$mono" config user.name test
+commit "$mono" "chore: initial services"
+git -C "$mono" update-ref refs/remotes/origin/main main
+git -C "$mono" checkout -q -b feature
+echo "-- changed" >> "$mono/orders/$mig/V202601010000__create_orders.sql"
+echo "-- changed" >> "$mono/billing/$mig/V202601010000__create_invoices.sql"
+commit "$mono" "fix: change the tables of both services"
+echo "SELECT 1;" > "$mono/orders/$mig/V5__AddIndex.sql"
+mkdir -p "$MS_KIT_PROJECTS_DIR/mono-orders"
+printf 'STACK=%s\nSOURCE_REPO=%s\nDEFAULT_BRANCH=main\n' "$stack" "$mono/orders" \
+  > "$MS_KIT_PROJECTS_DIR/mono-orders/service.env"
+out="$("$check" --project mono-orders 2>&1)"; got=$?
+if [ "$got" -eq 1 ] \
+  && printf '%s\n' "$out" | grep -qF "DB-12  $mig/V202601010000__create_orders.sql" \
+  && printf '%s\n' "$out" | grep -qF "DB-11  $mig/V5__AddIndex.sql" \
+  && ! printf '%s\n' "$out" | grep -q invoices; then
+  pass=$((pass + 1))
+else
+  fail=$((fail + 1))
+  printf 'FAIL mono-orders: want exit 1 with %s, and nothing of the other service; got %s\n%s\n\n' \
+    "DB-12 and DB-11 of the folder" "$got" "$out"
+fi
 
 # check never builds: no build output, stale build output and no check tools are could not run,
 # and the output names build.sh.

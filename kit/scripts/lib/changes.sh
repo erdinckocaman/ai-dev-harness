@@ -9,15 +9,21 @@
 # remote-tracking ref origin/<DEFAULT_BRANCH>, and the branch is the commits after the merge
 # base of that ref and HEAD.
 #
+# The source repository can be a folder below the top folder of its git repository: one service
+# of a repository that holds more than one. The files are then the files of that folder only,
+# with paths from the folder: a file that moves into the folder counts as added, and a file that
+# moves out counts as deleted. The commits are the commits of the whole repository, because a
+# commit belongs to the repository and reaches the default branch with the other commits.
+#
 #   changes_base               prints the merge base (a commit ID)
 #   changes_commits            prints the commits origin/<DEFAULT_BRANCH>..HEAD, oldest first
 #   changes_files <filter>     prints the files that differ from the merge base in the working
 #                              tree (the commits and the changes that are not committed), one
-#                              path for each line, sorted, relative to the repository. <filter>
-#                              is the letters of git diff --diff-filter: A added, C copied,
-#                              M modified, R renamed (the new path), D deleted, T type changed.
-#                              When it holds A, the untracked files that git does not ignore
-#                              count as added.
+#                              path for each line, sorted, relative to the source repository
+#                              (MS_KIT_REPO). <filter> is the letters of git diff
+#                              --diff-filter: A added, C copied, M modified, R renamed (the new
+#                              path), D deleted, T type changed. When it holds A, the untracked
+#                              files that git does not ignore count as added.
 #   changes_old_files <filter> prints "<status>\t<path>" for each file of the merge base that
 #                              the working tree changes: the path before the change, and the
 #                              status letter M, D or R of <filter>. Renames are detected.
@@ -53,7 +59,10 @@ changes_commits() {
 changes_files() {
   local filter="$1" base files untracked=""
   base="$(changes_base)" || { printf '%s\n' "$base"; return 1; }
-  files="$(git -C "$MS_KIT_REPO" diff --name-only -M --diff-filter="$filter" "$base" -- 2>&1)" \
+  # --relative: only the files of the folder MS_KIT_REPO, with paths from it. At the top folder of
+  # the repository it changes nothing. git ls-files below has this behavior with no option.
+  files="$(git -C "$MS_KIT_REPO" diff --relative --name-only -M --diff-filter="$filter" \
+    "$base" -- 2>&1)" \
     || { echo "git diff failed in $MS_KIT_REPO: $files"; return 1; }
   case "$filter" in
     *A*)
@@ -68,7 +77,8 @@ changes_files() {
 changes_old_files() {
   local filter="$1" base lines
   base="$(changes_base)" || { printf '%s\n' "$base"; return 1; }
-  lines="$(git -C "$MS_KIT_REPO" diff --name-status -M --diff-filter="$filter" "$base" -- 2>&1)" \
+  lines="$(git -C "$MS_KIT_REPO" diff --relative --name-status -M --diff-filter="$filter" \
+    "$base" -- 2>&1)" \
     || { echo "git diff failed in $MS_KIT_REPO: $lines"; return 1; }
   # "<status><score>\t<old>[\t<new>]" -> "<status>\t<old>"
   [ -z "$lines" ] || printf '%s\n' "$lines" | awk -F '\t' '{ print substr($1, 1, 1) "\t" $2 }'
