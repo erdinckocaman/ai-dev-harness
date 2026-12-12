@@ -16,7 +16,7 @@ step (see "The interface check"). The reasons for each part are in
 
 ## The version of this tree
 
-This tree: Harness version 1, contract version 1.
+This tree: Harness version 2, contract version 1.
 
 The line above states the pair of this tree: the Harness version, and the contract version of
 the Stack contract that the harness core implements. The line has a fixed form, on a line of its
@@ -64,6 +64,7 @@ in `kit/scripts/lib/service-env.sh`.
 | Harness version | Contract version | Accepts the spec folders of the version before | What changed |
 |---|---|---|---|
 | 1 | 1 | — | The first version: each part of the closed list, as this document states it |
+| 2 | 1 | yes | The script of the `new-project` skill accepts a folder below the top folder of a git repository as the repository of a service: exit `0` for a path that had exit `1`. The input of `detect` names that folder too (`stacks/CONTRACT.md`, "`detect`") |
 
 The column "Accepts the spec folders of the version before" states whether the callable skills of
 the version accept the spec folders and the tickets of the Harness version before it (see "When

@@ -46,7 +46,8 @@ and `run-local.sh`) find the source repository of a call in this order:
   service of a repository that holds more than one. The checks then read the changed files of
   that folder only, with paths from the folder, and each commit of the branch, also a commit
   that changes only another service (`check.sh`). The standards gate guards only the folder
-  (the header of `../../hooks/standards-gate.sh`).
+  (the header of `../../hooks/standards-gate.sh`). `new-project` makes the project folder of
+  such a service: give it the path of the folder.
 - **A Stack script sees no change.** It gets the source repository of the call in
   `MS_KIT_REPO`, and `MS_KIT_SVC_SOURCE_REPO` stays the value of `service.env`
   (`../../stacks/CONTRACT.md`, "How an entry point calls an operation").

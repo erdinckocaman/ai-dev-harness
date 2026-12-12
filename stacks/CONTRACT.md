@@ -77,10 +77,12 @@ Stack for it. The script of the `new-project` skill calls it to select the Stack
 .agents/skills/new-project/scripts/new-project.sh [--dry-run] [--name <project>] [--stack <stack>] <repository path>
 ```
 
-- **Input:** one argument, the path of the repository: the top folder of a git repository, as an
-  absolute path. There is no project yet, so the context has no project, no `MS_KIT_REPO` and no
-  `MS_KIT_SVC_` variable: only `MS_KIT_STACK`, `MS_KIT_STACK_DIR`, `MS_KIT_LIB_DIR` and
-  `MS_KIT_TOOLCHAIN` (see "How an entry point calls an operation").
+- **Input:** one argument, the path of the repository, as an absolute path: the top folder of a
+  git repository, or a folder below it (one service of a repository that holds more than one).
+  `detect` reads that folder as the repository, and gives the same answer as for a repository
+  with the same files at its top folder. There is no project yet, so the context has no project,
+  no `MS_KIT_REPO` and no `MS_KIT_SVC_` variable: only `MS_KIT_STACK`, `MS_KIT_STACK_DIR`,
+  `MS_KIT_LIB_DIR` and `MS_KIT_TOOLCHAIN` (see "How an entry point calls an operation").
 - **`detect` writes no file,** in the repository or elsewhere. It reads the repository content
   only.
 - **Exit `0`: the repository is a service of this Stack.** The output has two kinds of lines, and
@@ -104,12 +106,12 @@ Stack for it. The script of the `new-project` skill calls it to select the Stack
   Stack. A `detect` that needs a missing tool cannot answer, and the selection then stops for a
   person who uses only another Stack.
 
-`new-project` writes `service.env` from the common values that it finds itself (`SOURCE_REPO`,
-the path of the repository; `DEFAULT_BRANCH`, from `origin/HEAD`), the `STACK` value, and the
-value lines of `detect`, in their order. It records each finding in "Known limits" of the project
-`AGENTS.md`. It checks the output against this contract: a `detect` that exits `0` with a
-missing value line, a second value line for a key, a key that is not in `SERVICE_ENV_KEYS`, or
-any other line, cannot answer (see "How a Stack is selected").
+`new-project` writes `service.env` from the common values that it finds itself (`SOURCE_REPO`, the
+path of the repository; `DEFAULT_BRANCH`, from `origin/HEAD` of the git repository that holds it),
+the `STACK` value, and the value lines of `detect`, in their order. It records each finding in
+"Known limits" of the project `AGENTS.md`. It checks the output against this contract: a `detect`
+that exits `0` with a missing value line, a second value line for a key, a key that is not in
+`SERVICE_ENV_KEYS`, or any other line, cannot answer (see "How a Stack is selected").
 
 ### `build`
 
@@ -675,8 +677,9 @@ asserts its exit status and its output.
   It then copies the sample repository into a temp folder, commits it, pushes it to a bare
   origin, and writes a project folder for it. Through the entry points it asserts: `detect`
   (a dry run of `new-project` with `--stack`) accepts the copy, gives a value line for each key
-  of `SERVICE_ENV_KEYS` and writes no file in it; `detect` refuses an empty repository with exit
-  `1`; `build.sh`
+  of `SERVICE_ENV_KEYS` and writes no file in it; `detect` accepts the same files in a folder
+  below the top folder of a git repository, and gives the same answer; `detect` refuses an empty
+  repository with exit `1`; `build.sh`
   exits `0` and ends with `build: passed`; `test.sh` exits `0` and its total line shows one
   test or more; `test.sh` with `TEST_SELECTOR` of the sample exits `0` and its total line shows
   one test or more; `check.sh` before `build.sh` exits `3` and names `build.sh`; `check.sh` after
