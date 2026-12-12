@@ -42,6 +42,11 @@ and `run-local.sh`) find the source repository of a call in this order:
 - **A source repository that is not a folder** stops the entry point with exit `2`, and the
   message says where the path came from. With no source repository, the message names the
   three ways to give one.
+- **A folder below the top folder of a git repository** can be the source repository: one
+  service of a repository that holds more than one. The checks then read the changed files of
+  that folder only, with paths from the folder, and each commit of the branch, also a commit
+  that changes only another service (`check.sh`). The standards gate guards only the folder
+  (the header of `../../hooks/standards-gate.sh`).
 - **A Stack script sees no change.** It gets the source repository of the call in
   `MS_KIT_REPO`, and `MS_KIT_SVC_SOURCE_REPO` stays the value of `service.env`
   (`../../stacks/CONTRACT.md`, "How an entry point calls an operation").
@@ -316,7 +321,8 @@ cannot run is reported by name with the reason, and never counts as passed: for 
   to CORE-13. The squash merge removes them.
 - **The changed files come from the kit.** `lib/changes.sh` lists the commits and the files that
   the branch changes. The commit check and the check of each Stack use it, so the git logic is
-  in one place.
+  in one place. The files are those of the source repository only, also when it is a folder
+  below the top folder of its git repository ("The source repository").
 - **The tests.** `scripts/test-check.sh` tests the commit check and `lib/changes.sh` with a stub
   Stack (git only, no toolchain of a Stack). `scripts/test-dispatch.sh` tests the join of the
   two checks. The rules of a Stack are tested in `stacks/<stack>/tests/`.
