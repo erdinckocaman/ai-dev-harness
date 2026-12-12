@@ -43,8 +43,8 @@ and `run-local.sh`) find the source repository of a call in this order:
   message says where the path came from. With no source repository, the message names the
   three ways to give one.
 - **A folder below the top folder of a git repository** can be the source repository: one
-  service of a repository that holds more than one. The checks then read the changed files of
-  that folder only, with paths from the folder, and each commit of the branch, also a commit
+  service of a repository that holds more than one. The checks then read only the changed files
+  of that folder, with paths from the folder. They read each commit of the branch, also a commit
   that changes only another service (`check.sh`). The standards gate guards only the folder
   (the header of `../../hooks/standards-gate.sh`). `new-project` makes the project folder of
   such a service: give it the path of the folder.

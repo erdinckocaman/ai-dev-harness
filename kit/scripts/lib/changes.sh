@@ -20,11 +20,10 @@
 #   changes_files <filter>     prints the files that differ from the merge base in the working
 #                              tree (the commits and the changes that are not committed), one
 #                              path for each line, sorted, relative to the source repository
-#                              (MS_KIT_REPO). <filter>
-#                              is the letters of git diff --diff-filter: A added, C copied,
-#                              M modified, R renamed (the new path), D deleted, T type changed.
-#                              When it holds A, the untracked files that git does not ignore
-#                              count as added.
+#                              (MS_KIT_REPO). <filter> is the letters of git diff
+#                              --diff-filter: A added, C copied, M modified, R renamed (the new
+#                              path), D deleted, T type changed. When it holds A, the untracked
+#                              files that git does not ignore count as added.
 #   changes_old_files <filter> prints "<status>\t<path>" for each file of the merge base that
 #                              the working tree changes: the path before the change, and the
 #                              status letter M, D or R of <filter>. Renames are detected.

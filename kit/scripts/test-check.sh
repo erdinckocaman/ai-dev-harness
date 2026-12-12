@@ -264,6 +264,7 @@ expect "a changes helper prints the reason when there is no default branch" 3 \
 # The SOURCE_REPO of each project names the folder of its service. The check of each service
 # reads the changed files of its own folder only, with paths from that folder. The commits are
 # the commits of the repository: a commit belongs to all of it.
+# mono: one repository of more than one service (a monorepo).
 mono_tpl="$tmp/mono-template"
 mkdir -p "$mono_tpl/orders" "$mono_tpl/billing"
 for name in kept orders moved deleted leaving; do
