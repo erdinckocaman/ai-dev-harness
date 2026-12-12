@@ -1,7 +1,9 @@
 # Customizing your copy
 
 This repository is a starter. You make one copy of it, and then you own every file in the copy
-(`docs/adr/0006-starter-copied-once.md`). The starter sends no updates to your copy. "The
+(`docs/adr/0006-starter-copied-once.md`). The starter publishes releases, and you take a newer
+release into your copy when you want (`docs/updating-from-the-starter.md`). At an update, a file
+that you changed and that the starter changed too is merged, or comes to you as a conflict. "The
 owner" in the documents of your copy is you.
 
 This guide lists every file that you are expected to change, what it controls, and the check to
@@ -21,7 +23,7 @@ run after a change. Run every check from the repository root.
 | `stacks/<stack>/scripts/`, `stacks/<stack>/README.md` | The operations of a Stack, and the service shape that it requires (the README of the Stack). Change the shape in the Stack, not in the kit | `bash stacks/test-conformance.sh`, then the tests in `stacks/<stack>/tests/` |
 | `stacks/<stack>/manifest.env` | The contract version, the optional operations, the keys of `service.env` and the toolchain of a Stack (`stacks/CONTRACT.md`, "The manifest"). A change of `TOOLCHAIN` also changes the CI: the image or the setup steps of the Linux job, and the setup steps of the macOS job, in `.github/workflows/test.yml` | `bash stacks/test-conformance.sh`, then the tests in `stacks/<stack>/tests/`; then push, and see both CI jobs pass |
 | `stacks/<new stack>/` | A new Stack, for another kind of service: one new folder (`stacks/CONTRACT.md`, "Adding a Stack") | `bash scripts/check-stacks.sh`, `bash standards/check-routes.sh`, then `bash stacks/test-conformance.sh` |
-| `.github/workflows/test.yml` | The CI: each test script in a Linux job (in a container with only the tools of the harness core and the toolchain of each Stack) and a macOS job | Push, and see both jobs pass |
+| `.github/workflows/test.yml` | The CI: each test script in a Linux job (in a container with only the tools of the harness core and the toolchain of each Stack) and a macOS job. The release job runs only in the starter (see "The release record and the release job") | Push, and see both jobs pass |
 | `.agents/skills/<name>/` | The skill catalog. A new skill also needs its link `.claude/skills/<name>` → `../../.agents/skills/<name>` (`docs/adr/0004-skill-catalog-mirrored-by-symlink.md`). A callable skill is a part of the closed list ("Changes that break an unattended caller") | `bash scripts/check-skills.sh`, then `bash scripts/test-check-skills.sh`; for a callable skill, also `bash scripts/check-interface.sh` |
 | `HARNESS_VERSION`, `docs/harness-interface.md` | The Harness version of the copy, and all that an unattended caller relies on (see "Changes that break an unattended caller") | `bash scripts/check-interface.sh` |
 | `scripts/check-skills.sh` (`foreign_re`) | The names that a skill must not use. They come from the knowledge base that the starter's skills came from. Remove a name if your own skills need it | `bash scripts/test-check-skills.sh` |
@@ -66,6 +68,21 @@ differs from the version file or from the contract version, and a callable skill
 point, of the override or of a place: compare such a change with the interface document. After a
 change of the check itself, run `bash scripts/test-check-interface.sh`.
 
+## The release record and the release job
+
+- **The release record `STARTER_RELEASE` is not a customization point.** It names the starter
+  release that your copy is at, and it is the base of your next update. The update writes it.
+  Never edit it by hand: a record that names another release makes the next update compare the
+  wrong trees. The release check, `bash scripts/check-release.sh`, compares the record with the
+  version file and the release notes.
+- **The release job runs only in the starter.** The job `release` of
+  `.github/workflows/test.yml` creates the tag and the GitHub release of each starter release.
+  Its condition names the starter repository, so it never runs in your copy, and your copy gets no
+  tag and no release that you did not make. Your copy can delete the job. Keep the top-level
+  `permissions: contents: read`: it gives the test jobs only the read of the contents. After the
+  deletion, a change of the starter in that file comes to you at an update as a merge or a
+  conflict.
+
 ## Approve your standards
 
 The starter owner approved the standards for the starter, not for your company. Review the
@@ -92,4 +109,5 @@ A copy keeps only the Stacks of its services. To remove a Stack that no service 
 uses, first run `bash scripts/check-stacks.sh`. When it passes, no file outside the folder names
 the Stack, so no other file needs it (a decision record can still name it: it records the past).
 Then delete the folder `stacks/<stack>/`, remove its tools from the CI
-(`.github/workflows/test.yml`), and run the tests of `README.md`, step 5.
+(`.github/workflows/test.yml`), and run the tests of `README.md`, step 5. An update from the
+starter keeps the folder removed.

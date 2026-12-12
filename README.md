@@ -40,6 +40,7 @@ What you get:
 ai-dev-harness/
   AGENTS.md  CLAUDE.md  README.md
   HARNESS_VERSION        the Harness version of the tree, for an unattended caller
+  STARTER_RELEASE        the release record: the starter release of the tree
   kit/                   shared scripts, workflow, acceptance-test conventions and the example
                          project (examples/projects/sample-service/)
   standards/             the common standards: GUIDELINES.md (routing table), guidelines/, the
@@ -49,14 +50,18 @@ ai-dev-harness/
   hooks/                 standards-gate.sh and its test
   docs/agents/           issue tracker, triage labels, domain docs
   docs/adr/              decisions of the harness itself
-  docs/                  customizing.md, harness-interface.md (for an unattended caller), and
+  docs/releases/         the release notes of each starter release
+  docs/                  customizing.md, harness-interface.md (for an unattended caller), the
+                         pages for the update of a copy and for a release of the starter, and
                          the steps for a copy made before the Stack contract
   .agents/skills/        the skill catalog (real files)
   .claude/skills/        symlinks to .agents/skills/
   .claude/settings.json  the standards gate hooks
-  .github/workflows/     CI: each test script on Linux and macOS, on every push and pull request
-  scripts/               harness checks (check-skills.sh, check-stacks.sh, check-interface.sh
-                         and their tests)
+  .github/workflows/     CI: each test script on Linux and macOS, on every push and pull request,
+                         and the release job of the starter
+  scripts/               harness checks (check-skills.sh, check-stacks.sh, check-interface.sh,
+                         check-release.sh), the update script update-from-starter.sh, and
+                         their tests
   projects/<name>/       one folder per service: AGENTS.md, CLAUDE.md, service.env,
                          CODEBASE.md, GLOSSARY.md, docs/adr/, .scratch/, and
                          acceptance-tests/ for a service that can start;
@@ -69,15 +74,18 @@ project folder of the service it works on.
 ## Make your own copy
 
 This repository is a starter. Make one copy of it for your company or for yourself, then adapt
-the copy: the standards, the gate routes, the build checks and the skills. The starter sends no
-updates to a copy (`docs/adr/0006-starter-copied-once.md`). `docs/customizing.md` lists every
-file to change and the check to run after each change. A copy made before the Stack contract
-takes the change by hand: `docs/updating-to-the-stack-contract.md` gives the steps.
+the copy: the standards, the gate routes, the build checks and the skills. You own each file of
+your copy. The starter publishes releases, and you take a newer release into your copy when you
+want, with the skill `/update-from-starter` (step 8, and
+`docs/adr/0009-starter-releases-and-the-update.md`). `docs/customizing.md` lists every file to
+change and the check to run after each change. A copy made before the Stack contract takes that
+change by hand: `docs/updating-to-the-stack-contract.md` gives the steps.
 
 ### 1. Make a copy
 
 On GitHub, click "Use this template" → "Create a new repository". Choose the owner and the
-visibility. The copy starts with a fresh history.
+visibility. The copy starts with a fresh history, and with the release record `STARTER_RELEASE`
+of the starter release that it copies.
 
 On another host, clone the starter and push it to a new, empty repository:
 
@@ -95,7 +103,7 @@ Do not use a GitHub fork: a fork of a public repository cannot be private.
 | Tool | Needed by |
 |---|---|
 | bash 3.2+ with `find`, `grep`, `sed`, `awk`, `ps` | every script |
-| git | `kit/scripts/check.sh` (the commit check, and the changed files for the check of a Stack), the `new-project` skill |
+| git | `kit/scripts/check.sh` (the commit check, and the changed files for the check of a Stack), the `new-project` skill, the update of the copy |
 | python3 | `hooks/standards-gate.sh` (the standards gate) |
 | The toolchain of each Stack: `TOOLCHAIN` in `stacks/<stack>/manifest.env` | `build.sh`, `test.sh`, `check.sh`, `set-version.sh` and `run-local.sh` for a service of that Stack, and the tests of the Stack |
 | [hurl](https://hurl.dev) 8.x | `kit/scripts/run-suite.sh` (the acceptance suites) |
@@ -124,6 +132,8 @@ bash hooks/test-standards-gate.sh
 bash scripts/test-check-skills.sh
 bash scripts/test-check-stacks.sh
 bash scripts/test-check-interface.sh
+bash scripts/test-check-release.sh
+bash scripts/test-update-from-starter.sh
 bash standards/test-check-routes.sh
 bash .agents/skills/new-project/scripts/test-new-project.sh
 bash kit/scripts/test-check.sh
@@ -135,15 +145,17 @@ for test in stacks/*/tests/test-*.sh; do bash "$test"; done
 The conformance test and the tests of each Stack build the sample repository of each Stack.
 They need the toolchain of each Stack (`TOOLCHAIN` in `stacks/<stack>/manifest.env`), and
 their first run downloads the dependencies of the samples and of the check tools of each Stack.
-`kit/scripts/test-check.sh` needs only git.
+`kit/scripts/test-check.sh`, `scripts/test-check-release.sh` and
+`scripts/test-update-from-starter.sh` need only git.
 
-Then run the four data checks on the tree. Each one ends with `OK`:
+Then run the five data checks on the tree. Each one ends with `OK`:
 
 ```bash
 bash scripts/check-skills.sh
 bash scripts/check-stacks.sh
 bash standards/check-routes.sh
 bash scripts/check-interface.sh
+bash scripts/check-release.sh
 ```
 
 ### 6. Add your first service
@@ -162,6 +174,22 @@ review.
 ### 7. Customize the copy
 
 Follow `docs/customizing.md`. Review the standards first: the starter owner chose them, not you.
+
+### 8. Update the copy
+
+Each starter release is a tag `v<H>.<N>` of the starter, with its release notes in
+`docs/releases/`. `STARTER_RELEASE` names the release that your copy is at; never edit it by
+hand. To take a newer release, start Claude Code at the root of your copy, on its default branch
+with a clean tree, and run:
+
+```text
+/update-from-starter
+```
+
+The skill shows the plan and the release notes before any write, and brings you each conflict. It
+keeps each file that only your copy has, for example your project folders. It leaves the change on
+a new branch with no commit, for your review. `docs/updating-from-the-starter.md` gives the
+details, and the steps for a copy with no release record or no update skill.
 
 ## The standards gate runs under Claude Code only
 

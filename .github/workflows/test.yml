@@ -1,4 +1,5 @@
-# Runs the test scripts of the starter on every push and pull request, in two jobs.
+# Runs the test scripts of the starter on every push and pull request, in two jobs, and releases
+# the starter after them, in a third job.
 #
 # - macos: every test script, with /bin/bash (bash 3.2) and the BSD tools.
 # - linux: every test script, with the GNU tools. The job runs in one container that holds the
@@ -7,19 +8,43 @@
 #   each Stack states, and no other tool of a Stack: the JDK and Maven come with the image; uv
 #   and a Python interpreter come from setup steps. An operation that needs a tool outside
 #   TOOLCHAIN then fails this job. Keep the image and the setup steps in step with TOOLCHAIN.
+# - release: the release job. It runs only after both test jobs pass, only for a push to the
+#   default branch (main), and only in the starter repository: its condition names the starter
+#   repository, erdinckocaman/ai-dev-harness. Thus it never runs in a copy, and a copy can delete
+#   it. A rename of the starter repository skips the job with no error: change the name in the
+#   condition. The job first runs the release check in the mode for the tags. When the tag of the
+#   release record (STARTER_RELEASE) does not exist, the job creates it on the pushed commit, and
+#   creates the GitHub release with the release notes file (docs/releases/<tag>.md) as its body.
+#   When the tag exists on the pushed commit, the job creates no tag, and creates the GitHub
+#   release only if the tag has none: a re-run changes nothing. When the tag exists on another
+#   commit, the default branch changed with no new release, and the release check fails. A re-run
+#   of an older run after a newer release fails too: a tag is newer than the record.
 #
-# Both jobs hold the same tools. A setup step can download an interpreter; an operation never
+# Each job reads the contents of the repository. Only the release job can write them, to create the
+# tag and the GitHub release. It creates both with the token of the workflow, so the new tag starts
+# no new run.
+#
+# Both test jobs hold the same tools. A setup step can download an interpreter; an operation never
 # does.
 #
 # The step "Data checks" runs the checks of the tree itself: the skill catalog, the Stack folders,
-# the routes, and the interface check (the version file, the interface document and the callable
-# skills are in step). Every test step runs, also after a failed one, so one run reports every
-# failing script; one failure fails the job.
+# the routes, the interface check (the version file, the interface document with its table of the
+# Harness versions, and the callable skills are in step), and the release check (the release
+# record, the version file, the release notes and the table of the Harness versions are in step).
+# The step runs the release check with no option: it reads no tag. Only the release job runs the
+# mode for the tags. The step "Update script" runs the test of scripts/update-from-starter.sh, the
+# three-way update of a copy of the starter, on throwaway git repositories with no network. Every
+# test step runs, also after a failed one, so one run reports every failing script; one failure
+# fails the job.
 name: test
 
 on:
   push:
   pull_request:
+
+# Each job reads the contents, and gets no other permission. The release job sets its own.
+permissions:
+  contents: read
 
 env:
   # Maven Central answers a burst of requests with 429. Maven retries 3 times by default; retry
@@ -77,6 +102,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: /bin/bash scripts/test-check-interface.sh
 
+      - name: Release check
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-check-release.sh
+
+      - name: Update script
+        if: ${{ !cancelled() }}
+        run: /bin/bash scripts/test-update-from-starter.sh
+
       - name: Data checks
         if: ${{ !cancelled() }}
         run: |
@@ -85,6 +118,7 @@ jobs:
           /bin/bash scripts/check-stacks.sh || status=1
           /bin/bash standards/check-routes.sh || status=1
           /bin/bash scripts/check-interface.sh || status=1
+          /bin/bash scripts/check-release.sh || status=1
           exit "$status"
 
       - name: Gate routes
@@ -180,6 +214,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/test-check-interface.sh
 
+      - name: Release check
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-check-release.sh
+
+      - name: Update script
+        if: ${{ !cancelled() }}
+        run: bash scripts/test-update-from-starter.sh
+
       - name: Data checks
         if: ${{ !cancelled() }}
         run: |
@@ -188,6 +230,7 @@ jobs:
           bash scripts/check-stacks.sh || status=1
           bash standards/check-routes.sh || status=1
           bash scripts/check-interface.sh || status=1
+          bash scripts/check-release.sh || status=1
           exit "$status"
 
       - name: Gate routes
@@ -231,3 +274,48 @@ jobs:
         with:
           path: /root/.m2/repository
           key: linux-m2-${{ hashFiles('stacks/*/sample/repo/**/pom.xml', 'stacks/*/checks/**/pom.xml') }}-${{ github.run_id }}
+
+  # The release job: see the header comment.
+  release:
+    needs: [macos, linux]
+    if: >-
+      github.repository == 'erdinckocaman/ai-dev-harness' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # One release job at a time, in order. A release job that waits is not cancelled.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # All the history and each tag: by default, a checkout holds no tag, and the mode for the
+      # tags then finds nothing. The job writes with gh, not with git, so the checkout keeps no
+      # token.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Release check with the tags
+        run: bash scripts/check-release.sh --tags
+
+      # After the check, the tag of the record does not exist, or it is on the pushed commit. gh
+      # creates the tag on the pushed commit (--target), not on the newest commit of main.
+      - name: Tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(cat STARTER_RELEASE)"
+          notes="docs/releases/$tag.md"
+          title="$(sed -n '1s/^# //p' "$notes")"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "The GitHub release $tag exists: the job creates nothing."
+          elif git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file "$notes"
+          fi

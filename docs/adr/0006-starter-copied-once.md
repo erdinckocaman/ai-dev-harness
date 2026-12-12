@@ -1,6 +1,13 @@
 # The harness is a starter that each owner copies once
 
 > **Status: Accepted.** (2026-10-10)
+>
+> **Note (2026-12-12):** ADR-0009 amends this decision. The starter publishes releases, and a copy
+> takes a newer release when its owner wants, at a terminal, through the update skill
+> `update-from-starter`. The consequence "A fix in the starter reaches only new copies" no longer
+> holds: an existing copy takes a fix at its next update. The starter promises the update steps
+> and a three-way update, not a merge with no conflict. The rest of this decision holds: each copy
+> owns each of its files, and there is no sync and no overlay.
 
 This repository is a **starter**. A company or a person makes one copy of it, the **copy**, and
 then owns every file in that copy. The copy changes the standards, the gate routes, the build-check
