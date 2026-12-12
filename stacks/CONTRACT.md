@@ -707,13 +707,15 @@ asserts its exit status and its output.
   as `MS_KIT_PROJECTS_DIR` moves the projects folder. It is not a user setting.
 - **The test of `new-project`,** `.agents/skills/new-project/scripts/test-new-project.sh`, writes
   stub Stacks and tests the selection: one Stack accepts, none accepts, two accept, `--stack`,
-  one repository as two services of two Stacks, and each case of a Stack that cannot answer. It
+  one repository as two services of two Stacks, two services of two Stacks in two folders below
+  the top folder of one repository, and each case of a Stack that cannot answer. It
   also tests the files that `new-project` writes, for a Stack with the pair and for a Stack with
   no pair, and the `service.env` from the common values and the value lines of `detect`. It
   names no real Stack.
 - **The commit check test,** `kit/scripts/test-check.sh`, tests the commit check of the core
   (CORE-11 to CORE-14) and the `changes_` helpers through `check.sh`, with a stub Stack, also
-  in the checkout of the override. It needs git and no JDK.
+  in the checkout of the override, and for two services in two folders below the top folder of
+  one repository. It needs git and no JDK.
 - **The tests of a Stack,** `stacks/<stack>/tests/test-*.sh`, test what the conformance test
   cannot know, for example the lookup of a tool. They too run only the entry points. A test of
   the routes of the Stack runs the standards gate, `hooks/standards-gate.sh`, in a throwaway

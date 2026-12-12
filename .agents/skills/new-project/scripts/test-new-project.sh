@@ -341,7 +341,7 @@ mkdir -p "$SANDBOX/not-git"
 printf 'port=1\n' >"$SANDBOX/not-git/toy.conf"
 new_project "$SANDBOX/not-git"
 expect_rc 1 "a folder that is not a git repository stops the script"
-expect_out "is not in a git repository" "a folder in no git repository: the message says so"
+expect_out "is not in the work tree of a git repository" "a folder in no git repository: the message says so"
 
 new_project
 expect_rc 2 "a run without a repository is a usage error"
@@ -470,6 +470,7 @@ expect_rc 0 "--stack asks only the given Stack: a broken Stack beside it does no
 # DEFAULT_BRANCH comes from origin/HEAD of the repository that holds it.
 
 STACKS="$SELECT"
+# MONO: one repository of more than one service (a monorepo).
 MONO="$REPOS/mono"
 mkdir -p "$MONO/catalog" "$MONO/payments"
 touch "$MONO/catalog/alpha.marker" "$MONO/payments/beta.marker"
@@ -496,6 +497,7 @@ new_project --dry-run "$MONO"
 expect_rc 1 "the top folder of the repository of two services: no Stack accepts it"
 new_project "$MONO/.git"
 expect_rc 1 "the git folder of a repository stops the script"
+expect_out "is not in the work tree of a git repository" "the git folder: the message says so"
 
 # --- The acceptance test folder: only for a Stack with start and stop -------------------------
 # A service whose Stack has no start cannot run, so it has no acceptance suite

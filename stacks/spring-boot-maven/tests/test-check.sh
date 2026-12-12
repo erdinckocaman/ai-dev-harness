@@ -766,6 +766,7 @@ expect 1 migration-deleted "DB-12  src/main/resources/db/migration/V202601010000
 
 # A service in a folder below the top folder of a repository that holds a second service: the
 # migration check reads the files of its own folder only, with paths from that folder.
+# mono: one repository of more than one service (a monorepo).
 mono="$tmp/cases/mono"
 mig=src/main/resources/db/migration
 mkdir -p "$mono"
@@ -795,8 +796,8 @@ if [ "$got" -eq 1 ] \
   pass=$((pass + 1))
 else
   fail=$((fail + 1))
-  printf 'FAIL mono-orders: want exit 1 with DB-12 and DB-11 of the folder, and nothing of %s; got %s\n%s\n\n' \
-    "the other service" "$got" "$out"
+  printf 'FAIL mono-orders: want exit 1 with %s, and nothing of the other service; got %s\n%s\n\n' \
+    "DB-12 and DB-11 of the folder" "$got" "$out"
 fi
 
 # check never builds: no build output, stale build output and no check tools are could not run,
